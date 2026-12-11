@@ -20,9 +20,11 @@ chain tip time (`chainTime(provider)`) as "now" for transactions, not the local 
 
 ## Deployment (preprod)
 
-Live on preprod since 11 Dec 2026: Settings policy `e1d5abab286ff1e73d90d5e1878247674aab85ca23f32a1021cd898d`,
-stream policy `ec5771a41d31c7ca44c1a273107476acf5cf07be5955e282f6a0e4c4`, stream address
-`addr_test1wrk9wudyr5cu0jjycx38xyr5w6k0tnc8hev4tc5z76swf3qpkxats` (fee 50 bps). `off-chain/settings.preprod.json`
+Live on preprod (redeployed 12 Dec 2026 after the security review): Settings policy
+`e1d5abab286ff1e73d90d5e1878247674aab85ca23f32a1021cd898d` (unchanged), stream policy
+`14cc54086d1c51c2d9dd8e74b8a75e68870c63f2f07776465f0874f7`, stream address
+`addr_test1wq2vc4qgd5w9rskemk88fw98te5gwrrr7tc8wajxtuy8facfqkkzh` (fee 50 bps). The old stream policy `ec5771a4…` is
+retired and holds no UTxO. `off-chain/settings.preprod.json`
 holds the Settings deployment (`SettingsDeployment`); everything else is derived from it:
 
 ```ts
@@ -57,9 +59,11 @@ type SettingsState = StreamSettingsValue & { pending: { value: StreamSettingsVal
 | `toStreamUtxo(utxo, policyId, networkId)` | `StreamUtxo \| undefined` |
 | `decodeStreamDatum(cbor, networkId)` | `StreamDatum` |
 | `earnedAt(total, start, end, nowMs)` | `bigint`: earned by `nowMs` (same curve as on-chain; use it for the live ticker) |
-| `withdrawable(datum, nowMs)` | `bigint`: earned minus withdrawn, >= 0 (fee included) |
-| `feeOf(feeBps, amount)` | `bigint` |
-| `cancelSplit(datum, nowMs)` | `{ due, fee, payeeShare, payerRefund }` |
+| `withdrawable(datum, nowMs)` | `bigint`: earned minus withdrawn, >= 0 (before the fee) |
+| `withdrawFee(datum, amount)` | `bigint`: the fee a withdraw of `amount` charges; the payee receives `amount - withdrawFee` |
+| `feeOf(feeBps, amount)` | `bigint`: fee on a cumulative amount (`floor(amount * feeBps / 10000)`) |
+| `cancelSplit(datum, nowMs)` | `{ due, fee, payeeShare, payerRefund }`: `fee` is the whole fee paid on cancel (held + on `due`); `payeeShare = due - withdrawFee(datum, due)`; `payerRefund` excludes the deposit |
+| `streamValue(datum, policyId, streamId)` | exact value of a live stream UTxO: `deposit + total - withdrawn + feeOf(feeBps, withdrawn)` + NFT |
 | `streamIdOf({ txHash, outputIndex })` | `string`: id a create with this seed will mint |
 | `streamPolicyId(settingsRef)`, `streamAddress(settingsRef, networkId, stakeKeyHash?)`, `streamScript(settingsRef)` | ids / address / `PlutusScript` |
 | `findSettingsUtxo(fetcher, settingsRef)` | `Promise<UTxO \| undefined>` |
@@ -94,10 +98,15 @@ cancelParts(p: {
 ```
 
 - **Create** fails on-chain while Settings `paused` is true. Withdraw and Cancel never read Settings.
-- **Withdraw** sends the payee's money to the builder's change address (the connected wallet). When the last unit is
-  taken, the NFT is burned and the deposit goes back to `payerAddress`.
-- **Cancel** pays `payeeShare` to `payeeAddress` and the fee to `feeAddress`; the rest and the deposit go to the
-  builder's change address.
+- **Fee model (since the 12 Dec redeploy):** the fee is charged on the cumulative amount withdrawn and stays inside the
+  stream UTxO; it is paid once, when the stream closes. A partial withdraw has **no fee output** (no min-ADA top-up).
+- **Withdraw** sends `amount - withdrawFee(datum, amount)` to the builder's change address (the connected wallet). When
+  the last unit is taken, the NFT is burned, `feeOf(feeBps, total)` goes to `feeAddress` and the deposit back to
+  `payerAddress` (each raised to min-ADA if below it, paid by the payee).
+- **Cancel** pays `payeeShare` to `payeeAddress` and `fee` to `feeAddress` (raised to min-ADA if below it, paid by the
+  payer); the rest and the deposit go to the builder's change address.
+- **Create** throws unless `payeeAddress` is a key address, and, for a key payee, the address of that key (the validator
+  enforces the second rule).
 - A seed UTxO for create in the browser: take one from `await wallet.getUtxos()` (Mesh `UTxO` shape) that holds only ADA.
 
 Admin (Settings): `settings.propose({ paused, feeBps, feeAddress })` then, after `applyAfter`, `settings.apply()`. Only

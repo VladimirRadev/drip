@@ -9,8 +9,9 @@ https://drip-streams.netlify.app/?demo to look around without one). Frontend doc
 A payer locks ADA (or one native token) for a payee over a time window `[start, end]`. The payee's balance grows every
 second and the payee withdraws whatever has accrued, whenever it wants. The payer can cancel at any time: in **one
 transaction** the payee receives everything earned up to that moment and the payer gets the rest back. A protocol fee
-(basis points, capped at 1% on-chain) and a pause switch live in a ContractsLibrary **Settings** UTxO. Payer and payee
-are `Credential`s, so either can be a key, a multisig, a DAO or any script that authorizes with a withdraw-0.
+(basis points, capped at 1% on-chain) and a pause switch live in a ContractsLibrary **Settings** UTxO. The payer is a
+`Credential`: a key, or any script that authorizes with a withdraw-0 (the repo ships a 2-of-3 smart-wallet payer). The
+payee is a key, or a script credential that receives at a key address (see Limitations).
 
 Use cases: payroll and contractor pay, grant disbursement for Catalyst-funded teams and DAO treasuries, vesting-like
 token distributions that the funder can stop.
@@ -43,8 +44,8 @@ flowchart LR
   E[payee]
   P -- "Create: mint NFT (one-shot seed)<br/>reads Settings as reference input" --> ST
   S -. reference input .-> ST
-  ST -- "Withdraw (payee, lower bound):<br/>earned - withdrawn, fee tagged" --> E
-  ST -- fee --> F
+  ST -- "Withdraw (payee, lower bound):<br/>earned - withdrawn, fee held in the stream" --> E
+  ST -- "whole fee, once, when the stream closes" --> F
   ST -- "Cancel (payer, upper bound):<br/>payee share + fee tagged, NFT burned" --> E
   ST -- rest + deposit --> P
 ```
@@ -52,7 +53,9 @@ flowchart LR
 - One Aiken **multivalidator** `stream` (mint + spend share one hash): `on-chain/validators/stream.ak` is a thin
   wrapper over `on-chain/lib/drip/stream.ak`, the same split as the library's own validators.
 - Each stream is an NFT-threaded UTxO: NFT name `stream_id = blake2b_256(cbor(seed))`, value exactly
-  `NFT + (total - withdrawn) of the asset + deposit lovelace`, nothing else.
+  `NFT + (total - withdrawn + fee_of(withdrawn)) of the asset + deposit lovelace`, nothing else.
+- The fee is taken on the cumulative amount withdrawn and stays inside the stream UTxO; it is paid once, when the
+  stream closes. A partial withdraw therefore has no fee output and costs the payee no extra min-ADA.
 - The payee's clock is the validity **lower** bound (it cannot claim the future); the payer's clock is the **upper**
   bound (it cannot pay the payee less than earned). Every payout the validator relies on carries the stream id as its
   inline datum, which stops one output from paying for two streams (double satisfaction).
@@ -86,37 +89,80 @@ In short:
 | Change any datum field, the stake credential or the address of the continuing output | rejected |
 | Forge a stream NFT (no seed, mint 2, wrong name, foreign address, bad datum) | rejected |
 | Add token dust or extra value to a stream UTxO | rejected |
-| Skip, shorten, misdirect or untag the fee; fee above 1% | rejected |
+| Skip, shorten, misdirect or untag the fee; take the held fee; fee above 1% or below 0 | rejected |
+| Dodge the fee by splitting withdrawals below the rounding floor | impossible: the fee is on the cumulative amount |
+| Payer names the payee's key but sends the cancel share to its own address | rejected on Create |
+| Malformed addresses (wrong hash length, pointer stake credential) | rejected on Create |
 | Pause traps earned money | impossible: pause blocks Create only |
 | Admin raises the fee of a live stream, or closes Settings to freeze streams | impossible: fee terms are in the datum, Withdraw and Cancel never read Settings |
 
-**Tests:** 105 Aiken tests (101 unit + 4 property-based with `aiken-lang/fuzz`; every attack is a named test that
-changes exactly one thing of a valid transaction), 46 vitest tests (shared vectors, codec, builders) and two Yaci
-devnet end-to-end tests: (1) create, withdraw, pause, refused create, final withdraw with burn and deposit refund,
-cancel while paused; (2) a 2-of-3 smart wallet funds a stream, a cancel with one signature is refused, a cancel with
-two signatures pays the payee and returns the rest into the wallet. A mutation run that disabled each validator condition in turn showed every condition caught by at least one
-named test (one condition is redundant by construction and kept as defense in depth; see the spec).
+**Tests:** 125 Aiken tests (121 unit + 4 property-based with `aiken-lang/fuzz`; every attack is a named test that
+changes exactly one thing of a valid transaction), 65 vitest tests (shared vectors, codec, builders) and two Yaci
+devnet end-to-end tests: (1) create, partial withdraw with no fee output, pause, refused create, final withdraw with
+burn, whole fee and deposit refund, cancel while paused; (2) a 2-of-3 smart wallet funds a stream, a cancel with one signature is refused, a cancel with
+two signatures pays the payee and returns the rest into the wallet. A mutation run (12 Dec) disabled each of 43 validator
+conditions in turn: 39 are caught by named tests; the other 4 cannot fail by construction and are listed in the spec.
+
+**Checked and sound** (independent review of 12 Dec, read-only, on the deployed code):
+- one-shot stream NFT: seed spent, exact mint, a single output at `Script(own)` with the exact value, an inline datum
+  and no reference script;
+- the NFT never leaves the script: a partial withdraw keeps it at the same full address, the final withdraw and the
+  cancel burn it, and `Burn` accepts only -1;
+- spending needs exactly one own-policy token;
+- the continuing output has the full datum equal except `withdrawn`, the exact value and the same address, stake
+  credential included;
+- double satisfaction is blocked by `stream_id` tags with per-address sums;
+- Withdraw uses the finite lower bound, Cancel the finite upper bound, and infinite bounds are rejected;
+- `earned` is floored, monotone and capped at `total`; `amount > 0`, `withdrawn + amount <= earned`, `due >= 0`;
+- the 100 bps fee cap is on-chain, and the fee terms are copied into the datum at Create, equal to Settings (an admin
+  cannot change a live stream); pause blocks Create only;
+- key authorization is a signature, script authorization a withdrawal of that credential; the payee cannot cancel and
+  the payer cannot withdraw;
+- `treasury_auth` counts distinct members through the library's M-of-N, finds Settings by its NFT, accepts only
+  registration and fails other purposes;
+- the datum has no lists; `.env` holds only `CARDANO_NETWORK`.
+
+**Fixed after that review** (one script-hash change, redeployed):
+1. A payer could name the payee's key but set `payee_address` to its own address, so a cancel paid the payee's share
+   to the payer. Create now requires a key payee's `payee_address` to belong to that key.
+2. Each withdraw paid the fee in its own output, which needs about 1.16 ADA of min-ADA: a 0.65 tADA withdraw at 50 bps
+   cost the payee about 1.16 ADA. The fee now stays inside the stream UTxO and is paid once, when the stream closes.
+3. The per-withdraw fee was floored per withdraw, so many small withdrawals paid no fee. It is now taken on the
+   cumulative amount.
+4. Create now rejects addresses whose hashes are not 28 bytes and pointer stake credentials.
+5. A test passed for the wrong reason (`final_withdraw_without_burn_keeping_nft_fails` also omitted the deposit
+   refund); it now fails only on the missing burn, and the mutant that disables the burn check is caught by it.
+6. Added `create_with_negative_fee_fails`; the final-withdraw deposit refund is raised to min-ADA; the builders refuse a
+   script `payee_address`; the smart-wallet refund note below was corrected.
 
 ## Preprod deployment
+
+Redeployed on 12 Dec 2026 after the security review (new stream script hash; the Settings NFT is unchanged because its
+parameters did not change). The live app at https://drip-streams.netlify.app runs against these ids.
 
 | What | Value |
 |---|---|
 | Settings NFT policy | `e1d5abab286ff1e73d90d5e1878247674aab85ca23f32a1021cd898d` (seed `70173a7c…e611#0`, fee 50 bps, apply delay 60 s) |
-| Stream policy = script hash | `ec5771a41d31c7ca44c1a273107476acf5cf07be5955e282f6a0e4c4` |
-| Stream address | `addr_test1wrk9wudyr5cu0jjycx38xyr5w6k0tnc8hev4tc5z76swf3qpkxats` |
+| Stream policy = script hash | `14cc54086d1c51c2d9dd8e74b8a75e68870c63f2f07776465f0874f7` |
+| Stream address | `addr_test1wq2vc4qgd5w9rskemk88fw98te5gwrrr7tc8wajxtuy8facfqkkzh` |
 | Deployment file | [`off-chain/settings.preprod.json`](off-chain/settings.preprod.json) (everything else derives from it and `blueprint/plutus.json`) |
 
-Real transactions, deployer wallet to user wallet (11 Dec 2026):
+Real transactions, deployer wallet to user wallet (12 Dec 2026, Sofia time 00:44 to 00:52):
 
 | Step | Transaction |
 |---|---|
-| Launch Settings | [`8c5fb899…a0b2`](https://preprod.cardanoscan.io/transaction/8c5fb8996d66a69a2bd4b6bb14c006f04bbe2e79c0c671ddf1de66f00e7ea0b2) |
-| Create stream A: 1,000 tADA over 14 days (runs until 25 Dec) | [`3bee358f…0fae`](https://preprod.cardanoscan.io/transaction/3bee358f9d111909050b0e7d3cea27e3303e2d9583c74d68ab3f6ece40950fae) |
-| Create stream B: 20 tADA over 10 minutes | [`b6bd40a6…676a`](https://preprod.cardanoscan.io/transaction/b6bd40a60fbcb6f6af30589f10bc4d5607e2a241ab4dc5b2a33e92c9ff4c676a) |
-| Create stream C: 5 tADA over 2 minutes | [`6bcd068b…757f`](https://preprod.cardanoscan.io/transaction/6bcd068b866df0a879c931e3a19361b2d7f29f26fd09b4fafe9ac576b663757f) |
-| Payee withdraws from A (partial, stream continues) | [`078def6f…9b0b`](https://preprod.cardanoscan.io/transaction/078def6f4be83333c5f4fa35d9016f4e94e7ab1cee58ee75914f5c7988ab9b0b) |
-| Payer cancels B: payee 10.381167, fee 0.052166, payer 9.566667 tADA | [`c4422b64…3a1c`](https://preprod.cardanoscan.io/transaction/c4422b647932f9871d982d56ea09ccdf6a8d5d2d3dad035e58db97d512773a1c) |
-| Payee withdraws all of C: NFT burned, deposit refunded to the payer | [`41b9110f…6b0a`](https://preprod.cardanoscan.io/transaction/41b9110f382bfb4e74cfc82a63b5ce2ba721f41fa7fca72c005db9ed70d06b0a) |
+| Launch Settings (11 Dec, kept) | [`8c5fb899…a0b2`](https://preprod.cardanoscan.io/transaction/8c5fb8996d66a69a2bd4b6bb14c006f04bbe2e79c0c671ddf1de66f00e7ea0b2) |
+| Create a 1,000 tADA stream over 14 days, live until 26 Dec 00:44 Sofia, for judges and the app | [`f7af8636…5392`](https://preprod.cardanoscan.io/transaction/f7af8636c86892e3bb93b5b0fc47c7e3cd394bc908d425c04b33165679095392) |
+| Create a 20 tADA stream over 10 minutes | [`84d64975…6802`](https://preprod.cardanoscan.io/transaction/84d64975d59dbd075006c84688104f4a123dced5ce8e95f8da59c32c84d36802) |
+| Create a 5 tADA stream over 2 minutes | [`6f4d7584…2b65`](https://preprod.cardanoscan.io/transaction/6f4d7584b913fd5af1f73bbe80ba738bebf41f12f9866eb68111f9c4f6aa2b65) |
+| Payee withdraws 3.133333 from the 20 tADA stream: gets 3.117667, the 0.015666 fee stays in the stream, **no fee output** | [`20072402…08c6`](https://preprod.cardanoscan.io/transaction/20072402b1469c1c546f088bb44391a9aa179c6f60636e3b3a675670191d08c6) |
+| Payee withdraws 4.375 from the 5 tADA stream: gets 4.353125, **no fee output** | [`5240359b…772f`](https://preprod.cardanoscan.io/transaction/5240359b7f86d36ece98232c7625ebd6c6a29dbe6a6fe35a5bb1bffb1d8d772f) |
+| Payer cancels the 20 tADA stream: payee 7.097666, whole fee 0.051333 paid once (raised to min-ADA), payer the rest | [`07c1e355…9103`](https://preprod.cardanoscan.io/transaction/07c1e3551b28189dfc1553484897894f13fe62a98b3da01ab3dc1df11cb69103) |
+| Payee takes the rest of the 5 tADA stream: NFT burned, whole fee 0.025 paid once, deposit 2.78944 refunded | [`2d278412…6815`](https://preprod.cardanoscan.io/transaction/2d2784127f0f846eb4bbcdc01b0b63eec519d7e6d7231300ff73a38b0dfc6815) |
+
+The first deployment (stream script `ec5771a4…`, 11 Dec) was closed out: its last stream, the 1,000 tADA one, was
+cancelled in [`f0af4547…bb1d`](https://preprod.cardanoscan.io/transaction/f0af454716a22c2b7f726253d9ea3ad2b8167b3510bd2eba2a1f6f573a7abb1d) (payee 13.471491; its 0.067695 fee needed a 1.155 tADA output, the cost the
+redesign removes). No UTxO remains at the old script address.
 
 ## How to run
 
@@ -158,9 +204,15 @@ scripts/     gen-vectors.mjs (renders the vectors into the Aiken test module)
 ## Limitations
 
 - ContractsLibrary is pre-release and unaudited, and so is Drip. Preprod only.
-- An ADA fee payout below min-ADA is raised to min-ADA by the builder and paid by the payee (about 1 ADA per withdraw
-  when the fee is on); withdraw in larger amounts, or set the fee to 0. A future version can accumulate fees in the
-  stream UTxO.
+- The fee is paid once per stream. When that payout (or a deposit refund) is below min-ADA, about 1.1 ADA, the builder
+  raises it to min-ADA, paid by whoever closes the stream: the payee on the final withdraw, the payer on cancel.
+- `payee_address` must be a key address. A cancel pays the payee with an inline datum, and a script address (for
+  example a smart wallet, which spends only UTxOs that hold its NFT) could lock that payout. The builders and the CLI
+  refuse a script `payee_address`; the validator does not check it.
+- A smart-wallet payer's cancel refund goes wherever the M-of-N cancel transaction sends it. The wallet's spending
+  limits still bound what was streamed out, but its recipient allow-lists do not apply to the refund.
+- A payee can make a pending cancel fail by withdrawing first; the payer rebuilds the cancel. Very large `start`/`end`
+  values only delay the payer's own funds.
 - One stream per Create transaction (several streams can be withdrawn or cancelled together).
 - A smart-wallet payer's `payer_address` must be a plain address: an output without the wallet NFT at the wallet
   address is unspendable.

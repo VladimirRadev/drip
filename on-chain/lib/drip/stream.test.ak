@@ -1507,3 +1507,17 @@ test create_with_malformed_fee_address_fails() fail {
     },
   )
 }
+
+test create_with_short_script_address_hash_fails() fail {
+  // A script payee receiving at a script address whose hash is 2 bytes.
+  run_create(
+    create_tx(
+      StreamDatum {
+        ..ada_stream(),
+        payee: Script(auth_script),
+        payee_address: from_script(#"2222"),
+      },
+      False,
+    ),
+  )
+}
