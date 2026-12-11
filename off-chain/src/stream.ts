@@ -1,6 +1,7 @@
 import {
   applyParamsToScript,
   type Data,
+  deserializeAddress,
   deserializeDatum,
   type IFetcher,
   type ISubmitter,
@@ -257,25 +258,39 @@ export function earnedAt(total: bigint, start: number, end: number, nowMs: numbe
   return vestedQuantity(total, start, end, nowMs);
 }
 
-/** What the payee can withdraw at `nowMs` (fee included). */
+/** What the payee can withdraw at `nowMs` (before `withdrawFee`). */
 export function withdrawable(d: StreamDatum, nowMs: number): bigint {
   const due = earnedAt(d.total, d.start, d.end, nowMs) - d.withdrawn;
   return due > 0n ? due : 0n;
 }
 
-/** The fee on a payout of `amount` (floor), as on-chain. */
+/**
+ * The fee on the first `amount` units paid out in total (floor), as on-chain
+ * `fee_of`. Always taken on the cumulative amount: it stays inside the stream
+ * UTxO and is paid once, when the stream closes.
+ */
 export function feeOf(feeBps: number, amount: bigint): bigint {
   return (amount * BigInt(feeBps)) / 10_000n;
 }
 
-/** How a cancel at `nowMs` splits the stream. */
+/** The fee a withdraw of `amount` charges the payee: it gets `amount - withdrawFee`. */
+export function withdrawFee(d: StreamDatum, amount: bigint): bigint {
+  return feeOf(d.feeBps, d.withdrawn + amount) - feeOf(d.feeBps, d.withdrawn);
+}
+
+/**
+ * How a cancel at `nowMs` splits the stream (on-chain `cancel_split`): the
+ * payee gets `payeeShare` (`due` minus the fee on it), the fee address the
+ * whole `fee` (held from earlier withdrawals plus the fee on `due`), the
+ * payer `payerRefund` of the asset plus the deposit.
+ */
 export function cancelSplit(
   d: StreamDatum,
   nowMs: number,
 ): { due: bigint; fee: bigint; payeeShare: bigint; payerRefund: bigint } {
   const due = withdrawable(d, nowMs);
-  const fee = feeOf(d.feeBps, due);
-  return { due, fee, payeeShare: due - fee, payerRefund: d.total - d.withdrawn - due };
+  const fee = feeOf(d.feeBps, d.withdrawn + due);
+  return { due, fee, payeeShare: due - withdrawFee(d, due), payerRefund: d.total - d.withdrawn - due };
 }
 
 /**
@@ -354,9 +369,12 @@ function unitOf(d: Pick<StreamDatum, "assetPolicy" | "assetName">): string {
   return d.assetPolicy === "" ? "lovelace" : d.assetPolicy + d.assetName;
 }
 
-/** The exact value of a live stream UTxO (on-chain `expected_value`). */
+/**
+ * The exact value of a live stream UTxO (on-chain `expected_value`): the
+ * unpaid rest plus the fee held on what was withdrawn, the deposit, the NFT.
+ */
 export function streamValue(d: StreamDatum, policyId: string, streamId: string): Record<string, bigint> {
-  const remaining = d.total - d.withdrawn;
+  const remaining = d.total - d.withdrawn + feeOf(d.feeBps, d.withdrawn);
   const value: Record<string, bigint> = { lovelace: d.deposit, [policyId + streamId]: 1n };
   if (d.assetPolicy === "") value.lovelace = d.deposit + remaining;
   else value[unitOf(d)] = remaining;
@@ -369,14 +387,19 @@ export function streamValue(d: StreamDatum, policyId: string, streamId: string):
  * is ">="); token payouts get min-ADA added by the builder.
  */
 function payout(address: string, d: StreamDatum, amount: bigint, streamId: string): OutputPart {
-  const datum = { type: "inline" as const, data: streamId };
   if (d.assetPolicy !== "") {
-    return output({ address, value: { [unitOf(d)]: amount }, datum });
+    return output({ address, value: { [unitOf(d)]: amount }, datum: { type: "inline", data: streamId } });
   }
+  return adaPayout(address, amount, streamId);
+}
+
+/** `lovelace` to `address`, tagged, raised to min-ADA when below it. */
+function adaPayout(address: string, lovelace: bigint, streamId: string): OutputPart {
+  const datum = { type: "inline" as const, data: streamId };
   const floor = minCoin(output({ address, value: {}, datum }), {
     coinsPerUtxoSize: COINS_PER_UTXO_SIZE,
   });
-  return output({ address, value: { lovelace: amount > floor ? amount : floor }, datum });
+  return output({ address, value: { lovelace: lovelace > floor ? lovelace : floor }, datum });
 }
 
 /**
@@ -465,6 +488,14 @@ export function createStreamParts(p: CreateStreamParams): {
   if (datum.deposit < 0n) throw new Error("deposit must be >= 0");
   if (datum.feeBps < 0 || datum.feeBps > MAX_FEE_BPS) throw new Error(`fee must be 0..${MAX_FEE_BPS} bps`);
   if (datum.assetPolicy === "" && datum.assetName !== "") throw new Error("ada has no asset name");
+  // A cancel pays the payee with an inline datum: a script address (e.g. a
+  // smart wallet, which only spends UTxOs holding its NFT) could lock it.
+  if (deserializeAddress(datum.payeeAddress).scriptHash !== "") {
+    throw new Error("payeeAddress must be a key address: a script payee address could lock the payee's cancel share");
+  }
+  if (datum.payee.kind === "key" && deserializeAddress(datum.payeeAddress).pubKeyHash !== datum.payee.hash) {
+    throw new Error("payeeAddress must belong to the payee key (on-chain rule)");
+  }
 
   return {
     parts: [
@@ -504,10 +535,10 @@ export type WithdrawParams = {
 };
 
 /**
- * Withdraw: the payee takes `amount`; the fee goes to the fee address; the
- * stream continues with `withdrawn += amount`, or, fully paid, its NFT is
- * burned and the deposit goes back to the payer. The payee's money goes to
- * the builder's change address.
+ * Withdraw: the payee takes `amount - withdrawFee(datum, amount)`; the stream
+ * continues with `withdrawn += amount` and keeps the fee, or, fully paid, its
+ * NFT is burned, the whole fee goes to the fee address and the deposit back
+ * to the payer. The payee's money goes to the builder's change address.
  */
 export function withdrawParts(p: WithdrawParams): PartEntry[] {
   const { datum: d, streamId, utxo } = p.stream;
@@ -518,7 +549,6 @@ export function withdrawParts(p: WithdrawParams): PartEntry[] {
   const script = streamScript(p.settings);
   const policyId = resolveScriptHash(script.code, script.version);
   const withdrawn = d.withdrawn + p.amount;
-  const fee = feeOf(d.feeBps, p.amount);
   const next: StreamDatum = { ...d, withdrawn };
   const finished = withdrawn >= d.total;
   return [
@@ -531,13 +561,8 @@ export function withdrawParts(p: WithdrawParams): PartEntry[] {
     finished
       ? [
           mint.plutus({ script, redeemer: { data: burnRedeemer() }, assets: { [streamId]: -1n } }),
-          d.deposit > 0n &&
-            output({
-              address: d.payerAddress,
-              value: { lovelace: d.deposit },
-              datum: { type: "inline", data: streamId },
-              label: "deposit-refund",
-            }),
+          d.deposit > 0n && adaPayout(d.payerAddress, d.deposit, streamId),
+          feeOf(d.feeBps, d.total) > 0n && payout(d.feeAddress, d, feeOf(d.feeBps, d.total), streamId),
         ]
       : output({
           address: utxo.output.address,
@@ -545,7 +570,6 @@ export function withdrawParts(p: WithdrawParams): PartEntry[] {
           datum: { type: "inline", data: streamDatumToData(next) },
           label: "stream",
         }),
-    fee > 0n && payout(d.feeAddress, d, fee, streamId),
     authorizationParts(d.payee, p.payeeAuthorizer),
     validity({ from: p.validFrom }),
   ];
@@ -566,7 +590,7 @@ export type CancelParams = {
 
 /**
  * Cancel: burn the stream NFT, pay the payee everything earned by
- * `validUntil` (minus fee) and the fee address its fee. The rest and the
+ * `validUntil` (minus the fee on it) and the fee address the whole fee. The rest and the
  * deposit go to the builder's change address (or wherever extra parts send
  * them, e.g. a smart wallet deposit).
  */

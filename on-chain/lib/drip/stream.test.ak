@@ -7,7 +7,7 @@ use aiken/interval.{
   Finite, Interval, IntervalBound, NegativeInfinity, PositiveInfinity,
 }
 use cardano/address.{
-  Address, Script, VerificationKey, from_script, from_verification_key,
+  Address, Pointer, Script, VerificationKey, from_script, from_verification_key,
   with_delegation_key,
 }
 use cardano/assets.{Assets}
@@ -219,18 +219,20 @@ fn run_create(tx: Transaction) -> Bool {
   )
 }
 
-/// The outputs a correct withdraw of `amount` from stream `i` needs.
+/// The outputs a correct withdraw of `amount` from stream `i` needs: a
+/// partial withdraw only the continuing output (the fee stays inside it); the
+/// final one the deposit refund and the whole fee, once.
 fn withdraw_outputs(d: StreamDatum, amount: Int, i: Int) -> List<Output> {
   let withdrawn = d.withdrawn + amount
-  let fee = fee_of(d, amount)
-  let fee_out = if fee > 0 {
-    [payout(fee_address(), d, fee, i)]
-  } else {
-    []
-  }
   if withdrawn < d.total {
-    [stream_output(StreamDatum { ..d, withdrawn }, i), ..fee_out]
+    [stream_output(StreamDatum { ..d, withdrawn }, i)]
   } else {
+    let fee = fee_of(d, d.total)
+    let fee_out = if fee > 0 {
+      [payout(fee_address(), d, fee, i)]
+    } else {
+      []
+    }
     let tag: Data = id(i)
     [
       Output {
@@ -276,12 +278,15 @@ fn due_at(d: StreamDatum, now: Int) -> Int {
   }
 }
 
-/// The outputs a correct cancel of stream `i` at upper bound `now` needs.
+/// The outputs a correct cancel of stream `i` at upper bound `now` needs:
+/// the payee's share net of the fee on `due`, and the whole fee (the part held
+/// from earlier withdrawals plus the fee on `due`).
 fn cancel_outputs(d: StreamDatum, now: Int, i: Int) -> List<Output> {
   let due = due_at(d, now)
-  let fee = fee_of(d, due)
-  let payee_out = if due - fee > 0 {
-    [payout(d.payee_address, d, due - fee, i)]
+  let fee = fee_of(d, d.withdrawn + due)
+  let share = due - ( fee - fee_of(d, d.withdrawn) )
+  let payee_out = if share > 0 {
+    [payout(d.payee_address, d, share, i)]
   } else {
     []
   }
@@ -651,10 +656,7 @@ fn tampered_withdraw(d: StreamDatum, next: StreamDatum) -> Bool {
   let amount = 100_000_000
   let tx = Transaction {
     ..withdraw_tx(d, amount, mid()),
-    outputs: [
-      stream_output(next, 0),
-      payout(fee_address(), d, fee_of(d, amount), 0),
-    ],
+    outputs: [stream_output(next, 0)],
   }
   run_withdraw(d, amount, tx)
 }
@@ -756,10 +758,7 @@ test continuing_output_datum_hash_fails() fail {
   let next = next_of(d)
   let tx = Transaction {
     ..withdraw_tx(d, 100_000_000, mid()),
-    outputs: [
-      Output { ..stream_output(next, 0), datum: DatumHash(#"00") },
-      payout(fee_address(), d, fee_of(d, 100_000_000), 0),
-    ],
+    outputs: [Output { ..stream_output(next, 0), datum: DatumHash(#"00") }],
   }
   run_withdraw(d, 100_000_000, tx)
 }
@@ -773,21 +772,21 @@ test continuing_output_reference_script_fails() fail {
         ..stream_output(next_of(d), 0),
         reference_script: Some(own_policy),
       },
-      payout(fee_address(), d, fee_of(d, 100_000_000), 0),
     ],
   }
   run_withdraw(d, 100_000_000, tx)
 }
 
 test final_withdraw_without_burn_keeping_nft_fails() fail {
-  // Takes the last unit but keeps the NFT in a "continuing" output.
+  // Takes the last unit and makes every payout, but keeps the NFT in a
+  // "continuing" output instead of burning it: only the burn is missing.
   let d = StreamDatum { ..ada_stream(), withdrawn: 400_000_000 }
   let amount = 600_000_000
   let tx = Transaction {
     ..withdraw_tx(d, amount, t0 + duration),
     outputs: [
       stream_output(StreamDatum { ..d, withdrawn: d.total }, 0),
-      payout(fee_address(), d, fee_of(d, amount), 0),
+      ..withdraw_outputs(d, amount, 0)
     ],
     mint: assets.zero,
   }
@@ -799,7 +798,7 @@ test final_withdraw_without_deposit_refund_fails() fail {
   let amount = 600_000_000
   let tx = Transaction {
     ..withdraw_tx(d, amount, t0 + duration),
-    outputs: [payout(fee_address(), d, fee_of(d, amount), 0)],
+    outputs: [payout(fee_address(), d, fee_of(d, d.total), 0)],
   }
   run_withdraw(d, amount, tx)
 }
@@ -816,7 +815,7 @@ test final_withdraw_untagged_deposit_refund_fails() fail {
         datum: NoDatum,
         reference_script: None,
       },
-      payout(fee_address(), d, fee_of(d, amount), 0),
+      payout(fee_address(), d, fee_of(d, d.total), 0),
     ],
   }
   run_withdraw(d, amount, tx)
@@ -833,7 +832,6 @@ test continuing_output_other_stake_credential_fails() fail {
         ..stream_output(next_of(d), 0),
         address: from_script(own_policy) |> with_delegation_key(other_key),
       },
-      payout(fee_address(), d, fee_of(d, 100_000_000), 0),
     ],
   }
   run_withdraw(d, 100_000_000, tx)
@@ -848,7 +846,6 @@ test continuing_output_no_stake_credential_fails() fail {
         ..stream_output(next_of(d), 0),
         address: from_script(own_policy),
       },
-      payout(fee_address(), d, fee_of(d, 100_000_000), 0),
     ],
   }
   run_withdraw(d, 100_000_000, tx)
@@ -860,7 +857,6 @@ test continuing_output_to_payee_key_fails() fail {
     ..withdraw_tx(d, 100_000_000, mid()),
     outputs: [
       Output { ..stream_output(next_of(d), 0), address: payee_address() },
-      payout(fee_address(), d, fee_of(d, 100_000_000), 0),
     ],
   }
   run_withdraw(d, 100_000_000, tx)
@@ -1069,10 +1065,7 @@ test continuing_output_with_foreign_token_fails() fail {
   let out = stream_output(next_of(d), 0)
   let tx = Transaction {
     ..withdraw_tx(d, 100_000_000, mid()),
-    outputs: [
-      Output { ..out, value: with_dust(out.value) },
-      payout(fee_address(), d, fee_of(d, 100_000_000), 0),
-    ],
+    outputs: [Output { ..out, value: with_dust(out.value) }],
   }
   run_withdraw(d, 100_000_000, tx)
 }
@@ -1082,10 +1075,7 @@ test continuing_output_with_extra_ada_fails() fail {
   let out = stream_output(next_of(d), 0)
   let tx = Transaction {
     ..withdraw_tx(d, 100_000_000, mid()),
-    outputs: [
-      Output { ..out, value: assets.add(out.value, "", "", 1) },
-      payout(fee_address(), d, fee_of(d, 100_000_000), 0),
-    ],
+    outputs: [Output { ..out, value: assets.add(out.value, "", "", 1) }],
   }
   run_withdraw(d, 100_000_000, tx)
 }
@@ -1108,37 +1098,116 @@ test token_stream_continuing_output_short_fails() fail {
 
 // ------------------------------------------------------------------ 9. fee ----
 
-fn fee_test(fee_out: List<Output>) -> Bool {
+/// A partial withdraw of 100 ADA from the 1,000 ADA stream at 0.5%: the fee
+/// stays inside the stream UTxO, so no fee output is needed.
+fn partial_fee_test(continuing: Output) -> Bool {
   let d = ada_stream()
   let tx = Transaction {
     ..withdraw_tx(d, 100_000_000, mid()),
-    outputs: [stream_output(next_of(d), 0), ..fee_out],
+    outputs: [continuing],
   }
   run_withdraw(d, 100_000_000, tx)
 }
 
-test withdraw_fee_paid_succeeds() {
-  fee_test([payout(fee_address(), ada_stream(), 500_000, 0)])
+test partial_withdraw_needs_no_fee_output_succeeds() {
+  partial_fee_test(stream_output(next_of(ada_stream()), 0))
 }
 
-test withdraw_fee_missing_fails() fail {
-  fee_test([])
+test withdraw_taking_the_held_fee_fails() fail {
+  // The continuation holds the unpaid rest but not the 0.5 ADA fee.
+  let next = next_of(ada_stream())
+  partial_fee_test(
+    Output {
+      ..stream_output(next, 0),
+      value: expected_value(next, own_policy, id(0))
+        |> assets.add("", "", -fee_of(next, next.withdrawn)),
+    },
+  )
 }
 
-test withdraw_fee_short_by_one_fails() fail {
-  fee_test([payout(fee_address(), ada_stream(), 499_999, 0)])
+test split_withdrawals_cannot_dodge_the_fee() fail {
+  // 199 lovelace at a time has a floored per-withdraw fee of 0. The fee is on
+  // the cumulative amount, so the second withdraw must hold fee_of(398) = 1.
+  let d = StreamDatum { ..ada_stream(), withdrawn: 199 }
+  let next = StreamDatum { ..d, withdrawn: 398 }
+  let no_fee_value = expected_value(
+    StreamDatum { ..next, fee_bps: 0 },
+    own_policy,
+    id(0),
+  )
+  let tx = Transaction {
+    ..withdraw_tx(d, 199, mid()),
+    outputs: [Output { ..stream_output(next, 0), value: no_fee_value }],
+  }
+  fee_of(next, 398) == 1 && run_withdraw(d, 199, tx)
 }
 
-test withdraw_fee_to_wrong_address_fails() fail {
-  fee_test([payout(payee_address(), ada_stream(), 500_000, 0)])
+/// The final withdraw (the last 600 of 1,000 ADA) with the tagged deposit
+/// refund and `fee_out`. The whole fee is fee_of(1,000 ADA) = 5 ADA.
+fn final_fee_test(d: StreamDatum, amount: Int, fee_out: List<Output>) -> Bool {
+  let tag: Data = id(0)
+  let refund = Output {
+    address: d.payer_address,
+    value: assets.from_lovelace(d.deposit),
+    datum: InlineDatum(tag),
+    reference_script: None,
+  }
+  let tx = Transaction {
+    ..withdraw_tx(d, amount, t0 + duration),
+    outputs: [refund, ..fee_out],
+  }
+  run_withdraw(d, amount, tx)
 }
 
-test withdraw_fee_untagged_fails() fail {
-  fee_test(
+fn last_part() -> StreamDatum {
+  StreamDatum { ..ada_stream(), withdrawn: 400_000_000 }
+}
+
+test final_withdraw_pays_the_whole_fee_once_succeeds() {
+  final_fee_test(
+    last_part(),
+    600_000_000,
+    [payout(fee_address(), ada_stream(), 5_000_000, 0)],
+  )
+}
+
+test final_withdraw_fee_missing_fails() fail {
+  final_fee_test(last_part(), 600_000_000, [])
+}
+
+test final_withdraw_fee_only_on_last_amount_fails() fail {
+  // fee_of(600 ADA) = 3 ADA instead of fee_of(1,000 ADA) = 5 ADA.
+  final_fee_test(
+    last_part(),
+    600_000_000,
+    [payout(fee_address(), ada_stream(), 3_000_000, 0)],
+  )
+}
+
+test final_withdraw_fee_short_by_one_fails() fail {
+  final_fee_test(
+    last_part(),
+    600_000_000,
+    [payout(fee_address(), ada_stream(), 4_999_999, 0)],
+  )
+}
+
+test final_withdraw_fee_to_wrong_address_fails() fail {
+  final_fee_test(
+    last_part(),
+    600_000_000,
+    [payout(payee_address(), ada_stream(), 5_000_000, 0)],
+  )
+}
+
+test final_withdraw_fee_untagged_fails() fail {
+  final_fee_test(
+    last_part(),
+    600_000_000,
     [
       Output {
         address: fee_address(),
-        value: assets.from_lovelace(500_000),
+        value: assets.from_lovelace(5_000_000),
         datum: NoDatum,
         reference_script: None,
       },
@@ -1146,18 +1215,22 @@ test withdraw_fee_untagged_fails() fail {
   )
 }
 
-test withdraw_fee_tagged_for_other_stream_fails() fail {
-  fee_test([payout(fee_address(), ada_stream(), 500_000, 1)])
+test final_withdraw_fee_tagged_for_other_stream_fails() fail {
+  final_fee_test(
+    last_part(),
+    600_000_000,
+    [payout(fee_address(), ada_stream(), 5_000_000, 1)],
+  )
 }
 
-test token_withdraw_fee_paid_in_ada_fails() fail {
-  let d = token_stream()
-  let amount = 1_000_000
+test token_final_withdraw_fee_paid_in_ada_fails() fail {
+  // The fee on a token stream is in the token: fee_of(5,000,000) = 25,000.
+  let d = StreamDatum { ..token_stream(), withdrawn: 4_000_000 }
   let tag: Data = id(0)
-  let tx = Transaction {
-    ..withdraw_tx(d, amount, mid()),
-    outputs: [
-      stream_output(StreamDatum { ..d, withdrawn: amount }, 0),
+  final_fee_test(
+    d,
+    1_000_000,
+    [
       Output {
         address: fee_address(),
         value: assets.from_lovelace(50_000_000),
@@ -1165,8 +1238,47 @@ test token_withdraw_fee_paid_in_ada_fails() fail {
         reference_script: None,
       },
     ],
+  )
+}
+
+test token_final_withdraw_fee_in_token_succeeds() {
+  let d = StreamDatum { ..token_stream(), withdrawn: 4_000_000 }
+  final_fee_test(d, 1_000_000, [payout(fee_address(), d, 25_000, 0)])
+}
+
+/// 100 ADA already withdrawn (0.5 ADA fee held), cancelled at mid(): due is
+/// 150 ADA; the whole fee is fee_of(250 ADA) = 1.25 ADA; the payee pays only
+/// the fee on its 150 ADA, so it gets 149.25 ADA.
+fn held() -> StreamDatum {
+  StreamDatum { ..ada_stream(), withdrawn: 100_000_000 }
+}
+
+test cancel_pays_the_fee_held_from_earlier_withdrawals_succeeds() {
+  run_spend(held(), Cancel, cancel_tx(held(), mid()))
+}
+
+test cancel_fee_without_held_part_fails() fail {
+  let d = held()
+  let tx = Transaction {
+    ..cancel_tx(d, mid()),
+    outputs: [
+      payout(payee_address(), d, 149_250_000, 0),
+      payout(fee_address(), d, 750_000, 0),
+    ],
   }
-  run_withdraw(d, amount, tx)
+  run_spend(d, Cancel, tx)
+}
+
+test cancel_charging_payee_the_held_fee_again_fails() fail {
+  let d = held()
+  let tx = Transaction {
+    ..cancel_tx(d, mid()),
+    outputs: [
+      payout(payee_address(), d, 148_750_000, 0),
+      payout(fee_address(), d, 1_250_000, 0),
+    ],
+  }
+  run_spend(d, Cancel, tx)
 }
 
 test cancel_fee_missing_fails() fail {
@@ -1177,6 +1289,11 @@ test cancel_fee_missing_fails() fail {
     outputs: [payout(payee_address(), d, due - fee_of(d, due), 0)],
   }
   run_spend(d, Cancel, tx)
+}
+
+test create_with_negative_fee_fails() fail {
+  // Settings carry the same -1, so only the `fee_bps >= 0` rule can refuse it.
+  run_create(create_tx(StreamDatum { ..ada_stream(), fee_bps: -1 }, False))
 }
 
 test create_fee_above_cap_fails() fail {
@@ -1273,4 +1390,120 @@ test payee_cannot_cancel_fails() fail {
   let d = ada_stream()
   let tx = Transaction { ..cancel_tx(d, mid()), extra_signatories: [payee_key] }
   run_spend(d, Cancel, tx)
+}
+
+// ------------------------------- 12. payee address bound to the payee key ----
+
+test create_payee_address_not_payee_key_fails() fail {
+  // The payer names the payee's key but routes the cancel share to itself.
+  run_create(
+    create_tx(
+      StreamDatum { ..ada_stream(), payee_address: payer_address() },
+      False,
+    ),
+  )
+}
+
+test create_payee_address_at_stream_script_fails() fail {
+  run_create(
+    create_tx(
+      StreamDatum { ..ada_stream(), payee_address: stream_address() },
+      False,
+    ),
+  )
+}
+
+test create_payee_address_with_own_stake_key_succeeds() {
+  // Only the payment credential is bound; any stake key is fine.
+  run_create(
+    create_tx(
+      StreamDatum {
+        ..ada_stream(),
+        payee_address: payee_address() |> with_delegation_key(payer_stake),
+      },
+      False,
+    ),
+  )
+}
+
+test create_script_payee_succeeds() {
+  run_create(
+    create_tx(StreamDatum { ..ada_stream(), payee: Script(auth_script) }, False),
+  )
+}
+
+// ------------------------------------- 13. malformed addresses (P1) ----
+
+test create_with_short_payer_address_hash_fails() fail {
+  run_create(
+    create_tx(
+      StreamDatum {
+        ..ada_stream(),
+        payer_address: from_verification_key(#"0101"),
+      },
+      False,
+    ),
+  )
+}
+
+test create_with_long_payee_stake_hash_fails() fail {
+  run_create(
+    create_tx(
+      StreamDatum {
+        ..ada_stream(),
+        payee_address: payee_address()
+          |> with_delegation_key(
+              #"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+            ),
+      },
+      False,
+    ),
+  )
+}
+
+test create_with_pointer_stake_credential_fails() fail {
+  let pointer = Pointer {
+    slot_number: 1,
+    transaction_index: 2,
+    certificate_index: 3,
+  }
+  run_create(
+    create_tx(
+      StreamDatum {
+        ..ada_stream(),
+        payer_address: Address {
+          ..payer_address(),
+          stake_credential: Some(pointer),
+        },
+      },
+      False,
+    ),
+  )
+}
+
+test create_with_malformed_fee_address_fails() fail {
+  // Settings and datum agree on a fee address with a 2-byte key hash.
+  let bad = from_verification_key(#"0f0f")
+  let current: Data = ProtocolSettings {
+    params: StreamSettings {
+      pause_protocol: False,
+      fee_bps: 50,
+      fee_address: bad,
+    },
+  }
+  let settings = Input {
+    ..settings_input(False, 50),
+    output: Output {
+      ..settings_input(False, 50).output,
+      datum: InlineDatum(
+        SettingsDatum { current, next: None, next_apply: None },
+      ),
+    },
+  }
+  run_create(
+    Transaction {
+      ..create_tx(StreamDatum { ..ada_stream(), fee_address: bad }, False),
+      reference_inputs: [settings],
+    },
+  )
 }

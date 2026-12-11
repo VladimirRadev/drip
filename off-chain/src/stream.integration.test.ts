@@ -222,9 +222,13 @@ const keyHash = (address: string) => deserializeAddress(address).pubKeyHash;
     await waitForTx(provider, await signAndSubmit(w), payeeAddress);
     const afterWithdraw = (await poll(() => streamById(bId), (s) => s?.datum.withdrawn === amount))!;
     expect(afterWithdraw.utxo.output.address).toBe(streamB.utxo.output.address);
-    const feeUtxos = await provider.fetchAddressUTxOs(await feeAddress);
-    expect(feeUtxos.some((u) => u.input.txHash === w.txHash)).toBe(true);
+    // The fee stays inside the stream: no fee output, so no min-ADA top-up.
     expect(feeOf(50, amount) > 0n).toBe(true);
+    const feeAddr = await feeAddress;
+    expect((await provider.fetchUTxOs(w.txHash)).some((u) => u.output.address === feeAddr)).toBe(false);
+    expect(lovelaceOf(afterWithdraw.utxo)).toBe(
+      streamB.datum.deposit + streamB.datum.total - amount + feeOf(50, amount),
+    );
 
     // A payee cannot take more than it has earned: the builder refuses, and
     // so does the validator when the check is bypassed.
@@ -253,6 +257,9 @@ const keyHash = (address: string) => deserializeAddress(address).pubKeyHash;
     expect(refund?.output.amount.find((x) => x.unit === "lovelace")?.quantity).toBe(
       streamA.datum.deposit.toString(),
     );
+    // The final withdraw pays the whole fee once.
+    const feePaid = (await provider.fetchUTxOs(fin.txHash)).find((u) => u.output.address === feeAddr);
+    expect(lovelaceOf(feePaid!) >= feeOf(50, streamA.datum.total)).toBe(true);
 
     // The payer cancels stream B while paused: the payee gets what it earned.
     const liveB = (await streamById(bId))!;

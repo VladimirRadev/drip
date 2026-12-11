@@ -11,7 +11,10 @@ use aiken/collection/dict
 use aiken/collection/list
 use aiken/crypto.{blake2b_256}
 use aiken/interval.{Finite}
-use cardano/address.{Address, Script}
+use aiken/primitive/bytearray
+use cardano/address.{
+  Address, Credential, Inline, Pointer, Script, VerificationKey,
+}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
   InlineDatum, Output, OutputReference, Transaction, find_input,
@@ -36,9 +39,45 @@ pub fn earned(datum: StreamDatum, now: Int) -> Int {
   vested_quantity(datum.total, datum.start, datum.end, now)
 }
 
-/// The fee on a payout of `amount` (floor), charged to the payee.
+/// The fee on the first `amount` units paid out in total (floor), charged to
+/// the payee. Always taken on the cumulative amount, so splitting withdrawals
+/// cannot round it away. It stays inside the stream UTxO and is paid once,
+/// when the stream closes (final withdraw or cancel).
 pub fn fee_of(datum: StreamDatum, amount: Int) -> Int {
   amount * datum.fee_bps / 10000
+}
+
+/// A cancel at `now`: the payee's share (`due` minus the fee on `due`) and the
+/// whole fee to pay (the part held from earlier withdrawals plus the fee on
+/// `due`).
+pub fn cancel_split(datum: StreamDatum, now: Int) -> (Int, Int) {
+  let earned_now = earned(datum, now)
+  let due = if earned_now > datum.withdrawn {
+    earned_now - datum.withdrawn
+  } else {
+    0
+  }
+  let fee = fee_of(datum, datum.withdrawn + due)
+  (due - ( fee - fee_of(datum, datum.withdrawn) ), fee)
+}
+
+/// A 28-byte key or script hash.
+fn hash_well_formed(credential: Credential) -> Bool {
+  when credential is {
+    VerificationKey(hash) -> bytearray.length(hash) == 28
+    Script(hash) -> bytearray.length(hash) == 28
+  }
+}
+
+/// 28-byte payment and stake hashes; pointer stake credentials are refused.
+fn address_well_formed(address: Address) -> Bool {
+  hash_well_formed(address.payment_credential) && when
+    address.stake_credential
+  is {
+    None -> True
+    Some(Inline(credential)) -> hash_well_formed(credential)
+    Some(Pointer { .. }) -> False
+  }
 }
 
 /// Field rules every stream datum must keep (spec "Datum").
@@ -51,6 +90,15 @@ pub fn datum_well_formed(datum: StreamDatum, own_policy: PolicyId) -> Bool {
     datum.deposit >= 0,
     datum.fee_bps >= 0,
     datum.fee_bps <= max_fee_bps,
+    address_well_formed(datum.payer_address),
+    address_well_formed(datum.payee_address),
+    address_well_formed(datum.fee_address),
+    // A key payee's share must go to an address that key controls.
+    when datum.payee is {
+      VerificationKey(_) ->
+        datum.payee_address.payment_credential == datum.payee
+      Script(_) -> True
+    },
     if datum.asset_policy == assets.ada_policy_id {
       datum.asset_name == assets.ada_asset_name
     } else {
@@ -60,7 +108,8 @@ pub fn datum_well_formed(datum: StreamDatum, own_policy: PolicyId) -> Bool {
 }
 
 /// The exact value a live stream UTxO holds: its NFT, the unpaid
-/// `total - withdrawn` of the asset and the `deposit` lovelace, nothing else.
+/// `total - withdrawn` of the asset plus the fee held on what was withdrawn,
+/// and the `deposit` lovelace, nothing else.
 pub fn expected_value(
   datum: StreamDatum,
   own_policy: PolicyId,
@@ -70,7 +119,7 @@ pub fn expected_value(
     |> assets.add(
         datum.asset_policy,
         datum.asset_name,
-        datum.total - datum.withdrawn,
+        datum.total - datum.withdrawn + fee_of(datum, datum.withdrawn),
       )
     |> assets.add(own_policy, id, 1)
 }
@@ -249,9 +298,10 @@ pub fn validate_spend(
 }
 
 /// Withdraw: the payee takes `0 < amount <= earned(lower bound) - withdrawn`.
-/// The fee goes to `fee_address`, tagged. Either the stream continues at the
-/// same full address with only `withdrawn` updated, or (fully paid) the NFT
-/// is burned and the deposit goes back to `payer_address`, tagged.
+/// Either the stream continues at the same full address with only
+/// `withdrawn` updated (the fee on `amount` stays inside it), or (fully paid)
+/// the NFT is burned, the whole fee goes to `fee_address` and the deposit to
+/// `payer_address`, both tagged.
 pub fn validate_withdraw(
   datum: StreamDatum,
   own_output: Output,
@@ -269,10 +319,6 @@ pub fn validate_withdraw(
   // The payee's clock is the lower bound: it cannot claim the future.
   expect Finite(now) = tx.validity_range.lower_bound.bound_type
   let withdrawn = datum.withdrawn + amount
-  let fee_payout = (
-    datum.fee_address,
-    asset_value(datum, fee_of(datum, amount)),
-  )
   and {
     amount > 0,
     withdrawn <= earned(datum, now),
@@ -282,7 +328,6 @@ pub fn validate_withdraw(
       and {
         output.address == own_output.address,
         is_stream_output(output, next, own_policy, id),
-        payouts_made(tx.outputs, id, [fee_payout]),
       }
     } else {
       and {
@@ -291,7 +336,7 @@ pub fn validate_withdraw(
           tx.outputs,
           id,
           [
-            fee_payout,
+            (datum.fee_address, asset_value(datum, fee_of(datum, datum.total))),
             (datum.payer_address, assets.from_lovelace(datum.deposit)),
           ],
         ),
@@ -302,8 +347,9 @@ pub fn validate_withdraw(
 
 /// Cancel: the payer ends the stream. The payee gets everything earned by the
 /// validity upper bound (later than the real time, so never less than
-/// earned), minus the fee; the NFT is burned. The rest and the deposit go
-/// wherever the payer's signed transaction sends them.
+/// earned), minus the fee on it; the whole fee goes to `fee_address`; the NFT
+/// is burned. The rest and the deposit go wherever the payer's signed
+/// transaction sends them.
 pub fn validate_cancel(
   datum: StreamDatum,
   own_policy: PolicyId,
@@ -317,20 +363,14 @@ pub fn validate_cancel(
       tx.withdrawals,
     )
   expect Finite(now) = tx.validity_range.upper_bound.bound_type
-  let earned_now = earned(datum, now)
-  let due = if earned_now > datum.withdrawn {
-    earned_now - datum.withdrawn
-  } else {
-    0
-  }
-  let fee = fee_of(datum, due)
+  let (share, fee) = cancel_split(datum, now)
   and {
     assets.quantity_of(tx.mint, own_policy, id) == -1,
     payouts_made(
       tx.outputs,
       id,
       [
-        (datum.payee_address, asset_value(datum, due - fee)),
+        (datum.payee_address, asset_value(datum, share)),
         (datum.fee_address, asset_value(datum, fee)),
       ],
     ),

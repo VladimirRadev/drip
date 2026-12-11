@@ -18,6 +18,7 @@ import { chainTime, launchSettings, type StreamSettingsValue } from "./settings.
 import {
   cancelParts,
   cancelSplit,
+  withdrawFee,
   createStreamParts,
   findSettingsUtxo,
   findStreams,
@@ -214,7 +215,12 @@ async function withdraw(id: string, amountArg: string | undefined): Promise<void
     withdrawParts({ settings: settings.ref, stream, amount, validFrom }),
     { payer: wallet },
   );
-  await waitForTx(provider, await submit(built, `Withdrew ${amount}`), await wallet.getChangeAddress());
+  const fee = withdrawFee(stream.datum, amount);
+  await waitForTx(
+    provider,
+    await submit(built, `Withdrew ${amount} (payee gets ${amount - fee}, fee ${fee} stays in the stream)`),
+    await wallet.getChangeAddress(),
+  );
 }
 
 async function cancel(id: string): Promise<void> {
