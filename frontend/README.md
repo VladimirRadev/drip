@@ -17,19 +17,25 @@ with an exact preview of the split, and read the protocol Settings. Vite + React
 
 ## End-to-end on Preprod with Lace
 
-Run on 11 Dec 2026 with Lace 2.5.2 in Chrome, through this app:
+Run on 12 Dec 2026 against the redeployed contracts (stream policy `14cc5408…74f7`), with Lace 2.5.2 in Chrome,
+through this app:
 
 | Step | Transaction |
 |---|---|
-| Withdraw 0.65 tADA from a 1,000 tADA stream (payee) | [`6510e5fe…f1142c`](https://preprod.cardanoscan.io/transaction/6510e5fe0d7f9456b5c4b80a6dde584914715840a57d52a05323e7ea6ef1142c) |
-| Create a 10 tADA, 1-hour stream (payer) | [`6a87c690…ca5584`](https://preprod.cardanoscan.io/transaction/6a87c6903757b7537b1e93cc21425e43b92c0aa1616d96f4f583585f59ca5584) |
-| Cancel it after about 20 minutes (payer) | [`81bf3c3a…aed979`](https://preprod.cardanoscan.io/transaction/81bf3c3a35853bd2923cc63668bce5a514f3401b7d2fe3520fc97061edaed979) |
+| Withdraw 1.785 tADA from the 1,000 tADA judges' stream (payee): one output to the payee, no fee output | [`0df74cd5…f5b777`](https://preprod.cardanoscan.io/transaction/0df74cd5fdb95c17318651b65ab9710d190c12fe80053d8af13aca52eaf5b777) |
+| Create a 10 tADA, 1-hour stream (payer) | [`2aef655b…2c9812`](https://preprod.cardanoscan.io/transaction/2aef655b0f132c0c45625ab7336cffff408481694d1b30d3810157c27b2c9812) |
+| Cancel it a few minutes later (payer) | [`4b9f7063…57bcc7`](https://preprod.cardanoscan.io/transaction/4b9f7063fb9ac38a2386fa3d1a1ce244333cd72789965bed3b36178c6a57bcc7) |
 
-Two things this run taught the app:
+The first run (11 Dec, retired contracts: [withdraw](https://preprod.cardanoscan.io/transaction/6510e5fe0d7f9456b5c4b80a6dde584914715840a57d52a05323e7ea6ef1142c),
+[create](https://preprod.cardanoscan.io/transaction/6a87c6903757b7537b1e93cc21425e43b92c0aa1616d96f4f583585f59ca5584),
+[cancel](https://preprod.cardanoscan.io/transaction/81bf3c3a35853bd2923cc63668bce5a514f3401b7d2fe3520fc97061edaed979))
+taught the app two things:
 
-- **Small payouts cost more than they pay.** Every payout output must hold the ledger minimum (about 1.16 ADA), so a
-  0.5% fee of a few lovelace is topped up to 1.16 ADA by whoever builds the transaction. The Withdraw card shows the
-  wallet's net gain and warns when it is negative; the Cancel dialog subtracts the top-ups and the network fee.
+- **Small payouts cost more than they pay.** Every payout output must hold the ledger minimum (about 1.16 ADA). On the
+  old contracts each withdraw paid its 0.5% fee as its own output, so a withdraw of 0.65 tADA left the payee 0.945 tADA
+  poorer. Since the redeploy the fee stays in the stream and is paid once when it closes: the withdraw above has no fee
+  output. The Withdraw card shows the wallet's net gain; the Cancel dialog subtracts the min-ADA top-ups the payer
+  still pays on a close and the network fee.
 - **Lace can list a UTxO it has already spent** for a minute after its own transaction. The builder then used it as
   collateral and the node refused the Cancel (`InsufficientCollateral`). Every builder now sees the wallet through
   `withoutSpent` in `src/drip.ts`, which drops UTxOs that Koios reports as spent.
