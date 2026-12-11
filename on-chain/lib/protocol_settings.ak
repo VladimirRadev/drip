@@ -1,39 +1,45 @@
+use cardano/address.{Address}
 use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{Transaction}
 use contracts_library/settings/utils.{get_settings_datum}
 
 // This module only *reads* the Settings UTxO. The Settings validator itself is
 // not compiled here and is not in blueprint/plutus.json: it ships precompiled in
-// the `@contracts-library/meshjs` npm package, which the off-chain component
-// uses to deploy and update it (from the project root):
-//
-//   just -f off-chain/Justfile settings-init   # launch it (pause_protocol = false)
-//   just -f off-chain/Justfile pause           # set pause_protocol = true
-//   just -f off-chain/Justfile unpause         # set pause_protocol = false
-//
-// The gift card is bound to that deployment's settings NFT through the
-// `redeem` validator's parameters.
+// the `@contracts-library/meshjs` npm package (`settingsTypedScript`), which the
+// off-chain component uses to launch and update it (`just -f off-chain/Justfile
+// settings-init | pause | unpause | set-fee`).
 
-/// The protocol-wide settings stored in the contracts-library Settings UTxO
-/// (its datum's `current` field). A single-field record encodes as
-/// `Constr(0, [_])`, the shape the library's `settings_typed` validator
-/// requires (the variant this project deploys). To hold more settings, wrap
-/// them in that single field (e.g. `ProtocolSettings { params: Params }`), or
-/// build your own Settings validator with contracts-library-aiken.
+/// The value stored in the Settings datum's `current` field. The library's
+/// `settings_typed` validator only admits `Constr(0, [_])`, so the three Drip
+/// settings are wrapped in one field, as the template recommends.
 pub type ProtocolSettings {
-  pause_protocol: Bool,
+  params: StreamSettings,
 }
 
-/// Read the settings from the transaction's reference input that holds the
-/// settings NFT. Fails if that reference input is missing or malformed.
-/// `settings_policy` and `settings_token_name` must come from validator
-/// parameters, never from a datum or redeemer.
+/// Protocol-wide Drip settings, changed only through the library's two-step
+/// propose -> apply (with `apply_delay`).
+pub type StreamSettings {
+  /// While `True`, no new stream can be created. Withdraw and Cancel never read
+  /// it: earned money can always leave.
+  pause_protocol: Bool,
+  /// Protocol fee in basis points, charged on each payout to the payee. Copied
+  /// into every new stream's datum, so a later change never touches a live
+  /// stream. Capped on-chain at `drip/types.max_fee_bps`.
+  fee_bps: Int,
+  /// Where the fee goes. Copied into every new stream's datum, like `fee_bps`.
+  fee_address: Address,
+}
+
+/// Read the settings from the reference input that holds the settings NFT.
+/// Fails if it is missing or malformed. `settings_policy` and
+/// `settings_token_name` must come from validator parameters, never from a
+/// datum or redeemer (see `get_settings_datum`'s CAUTION).
 pub fn read(
   tx: Transaction,
   settings_policy: PolicyId,
   settings_token_name: AssetName,
-) -> ProtocolSettings {
+) -> StreamSettings {
   let datum = get_settings_datum(tx, settings_policy, settings_token_name)
-  expect settings: ProtocolSettings = datum.current
-  settings
+  expect ProtocolSettings { params }: ProtocolSettings = datum.current
+  params
 }
