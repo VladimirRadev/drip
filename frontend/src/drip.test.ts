@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { toTxUnspentOutput } from "@meshsdk/core-cst";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Data, mConStr0, mConStr1, serializeData } from "@meshsdk/core";
 import { addressToData } from "@contracts-library/meshjs";
 import { toStreamUtxo } from "drip-off-chain";
-import { cancelPreview, cancelSplit, earnedAt, koiosToUtxo, NETWORK_ID, withdrawNet, type KoiosUtxo } from "./drip";
+import { cancelPreview, cancelSplit, earnedAt, koiosToUtxo, NETWORK_ID, withoutSpent, withdrawNet, type KoiosUtxo } from "./drip";
 
 const PAYER = "addr_test1qqre5vfagave948ag6z7f5myv2ff9ls47zz259u6satca9r9r6wkrwldmm4s6hcy7x3wvz3z04tldrsxxxlyxlcs5nxqwdf7ts";
 const PAYEE = "addr_test1qrh7whepuquq70ple58nt76ags7gceeww8azud63wglhxcdmc4z5svz743cena5fdpr8epxkcysskskgkg6t4yzg0jcqt3cfja";
@@ -119,5 +120,26 @@ describe("numbers the UI shows", () => {
     const early = cancelPreview(d, 1_100_000); // earned 10 = withdrawn: no payout, no top-up
     expect(early.topUps).toBe(0n);
     expect(early.payerNet).toBe(90_000_000n + 2_000_000n - 450_000n);
+  });
+});
+
+describe("withoutSpent", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const cbor = (txHash: string, outputIndex: number, lovelace: string) =>
+    toTxUnspentOutput({ input: { txHash, outputIndex }, output: { address: PAYEE, amount: [{ unit: "lovelace", quantity: lovelace }] } }).toCbor();
+  const live = cbor("c4".repeat(32), 0, "10381167");
+  const stale = cbor("41".repeat(32), 2, "3405532");
+
+  // Regression, 11 Dec preprod: Lace still listed a UTxO its own Create had spent; Mesh took it as
+  // collateral and the node refused the Cancel with InsufficientCollateral (DeltaCoin (-2746702)).
+  it("drops UTxOs that Koios reports as spent from getUtxos and getCollateral", async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify([{ tx_hash: "41".repeat(32), tx_index: 2, is_spent: true }])));
+    vi.stubGlobal("fetch", fetch);
+    const api = { getUtxos: async () => [live, stale], getCollateral: async () => [stale], getNetworkId: async () => 0 };
+    const wallet = withoutSpent(api as never) as unknown as typeof api;
+    expect(await wallet.getUtxos()).toEqual([live]);
+    expect(await wallet.getCollateral()).toEqual([]);
+    expect(await wallet.getNetworkId()).toBe(0);
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1].body))._utxo_refs).toContain("41".repeat(32) + "#2");
   });
 });

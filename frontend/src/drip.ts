@@ -6,6 +6,7 @@
 // browser. Transactions are built with Mesh's TxBuilder from the package's
 // parts, then signed and submitted by the user's CIP-30 wallet.
 import { type BuiltTx, deserializeAddress, KoiosProvider, toMeshUtxo, TxBuilder, type TxWallet, type UTxO } from "@meshsdk/core";
+import { deserializeTxUnspentOutput } from "@meshsdk/core-cst";
 import {
   cancelParts,
   cancelSplit,
@@ -168,6 +169,33 @@ export async function readSettings(): Promise<SettingsView | null> {
 
 // ---------------------------------------------------------------- transactions
 
+/**
+ * The wallet as the builder should see it: CIP-30 UTxO lists without the
+ * UTxOs Koios reports as spent. Lace can list a UTxO its own last transaction
+ * spent for a minute or so; Mesh then picked it as collateral and the node
+ * refused the Cancel (InsufficientCollateral, 11 Dec preprod).
+ */
+export function withoutSpent(api: TxWallet): TxWallet {
+  const live = async (hexes: string[] | null | undefined) => {
+    if (!hexes?.length) return hexes;
+    const refs = hexes.map((h) => {
+      const input = deserializeTxUnspentOutput(h).input();
+      return `${input.transactionId()}#${input.index()}`;
+    });
+    const rows = await koios<{ tx_hash: string; tx_index: number; is_spent: boolean }[]>("utxo_info", { _utxo_refs: refs });
+    const spent = new Set(rows.filter((r) => r.is_spent).map((r) => `${r.tx_hash}#${r.tx_index}`));
+    return hexes.filter((_, i) => !spent.has(refs[i]));
+  };
+  return new Proxy(api, {
+    get(target, key) {
+      const value = Reflect.get(target, key);
+      if (typeof value !== "function") return value;
+      if (key === "getUtxos" || key === "getCollateral") return async () => live(await value.call(target));
+      return value.bind(target);
+    },
+  });
+}
+
 /** The connected wallet as the builders need it. */
 export type Signer = {
   api: TxWallet;
@@ -191,7 +219,8 @@ export async function buildCreate(wallet: Signer, input: CreateInput): Promise<B
 
   const builder = newBuilder();
   // The seed makes the stream id unique; like the CLI, take an ADA-only wallet UTxO.
-  const utxos = (await builder.readPayer(wallet.api)).utxos.map(toMeshUtxo);
+  const payer = withoutSpent(wallet.api);
+  const utxos = (await builder.readPayer(payer)).utxos.map(toMeshUtxo);
   const seedUtxo = utxos.find((u) => u.output.amount.length === 1) ?? utxos[0];
   if (!seedUtxo) throw new Error("Your wallet has no UTxOs on Preprod. Get test ADA from the faucet first.");
 
@@ -212,7 +241,7 @@ export async function buildCreate(wallet: Signer, input: CreateInput): Promise<B
     },
     networkId: NETWORK_ID,
   });
-  return builder.build(parts, { payer: wallet.api });
+  return builder.build(parts, { payer });
 }
 
 /** The payee's credential is the payment part of the address the payer typed. */
@@ -227,19 +256,19 @@ function payeeOf(address: string) {
 
 export async function buildWithdraw(wallet: Signer, stream: Stream, amount: bigint, validFrom: number): Promise<BuiltTx> {
   const { ref } = deployed();
-  return newBuilder().build(withdrawParts({ settings: ref, stream, amount, validFrom }), { payer: wallet.api });
+  return newBuilder().build(withdrawParts({ settings: ref, stream, amount, validFrom }), { payer: withoutSpent(wallet.api) });
 }
 
 export async function buildCancel(wallet: Signer, stream: Stream, validUntil: number): Promise<BuiltTx> {
   const { ref } = deployed();
-  return newBuilder().build(cancelParts({ settings: ref, stream, validUntil }), { payer: wallet.api });
+  return newBuilder().build(cancelParts({ settings: ref, stream, validUntil }), { payer: withoutSpent(wallet.api) });
 }
 
 // ---------------------------------------------------------------- settings (admin)
 
 function settingsClient(wallet: Signer) {
   const { deployment } = deployed();
-  return new ProtocolSettings({ provider, wallet: wallet.api, network: NETWORK, deployment });
+  return new ProtocolSettings({ provider, wallet: withoutSpent(wallet.api), network: NETWORK, deployment });
 }
 
 export async function buildPropose(wallet: Signer, value: StreamSettingsValue): Promise<BuiltTx> {
