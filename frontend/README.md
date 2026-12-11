@@ -5,6 +5,33 @@ with an exact preview of the split, and read the protocol Settings. Vite + React
 
 ![Streams](docs/streams.png)
 
+| Screen | Screenshot |
+|---|---|
+| Streams, connected payee and payer (live preprod data) | [`docs/streams.png`](docs/streams.png), phone width: [`docs/streams-mobile.png`](docs/streams-mobile.png) |
+| Cancel preview: payee share, fee, min-ADA top-up, network fee, refund | [`docs/cancel.png`](docs/cancel.png) |
+| New stream form with summary | [`docs/create.png`](docs/create.png) |
+| Protocol Settings (fee, pause, pending change, admin actions) | [`docs/protocol.png`](docs/protocol.png) |
+| Demo data (`?demo`, no wallet needed) | [`docs/demo.png`](docs/demo.png) |
+
+## End-to-end on Preprod with Lace
+
+Run on 11 Dec 2026 with Lace 2.5.2 in Chrome, through this app:
+
+| Step | Transaction |
+|---|---|
+| Withdraw 0.65 tADA from a 1,000 tADA stream (payee) | [`6510e5fe…f1142c`](https://preprod.cardanoscan.io/transaction/6510e5fe0d7f9456b5c4b80a6dde584914715840a57d52a05323e7ea6ef1142c) |
+| Create a 10 tADA, 1-hour stream (payer) | [`6a87c690…ca5584`](https://preprod.cardanoscan.io/transaction/6a87c6903757b7537b1e93cc21425e43b92c0aa1616d96f4f583585f59ca5584) |
+| Cancel it after about 20 minutes (payer) | [`81bf3c3a…aed979`](https://preprod.cardanoscan.io/transaction/81bf3c3a35853bd2923cc63668bce5a514f3401b7d2fe3520fc97061edaed979) |
+
+Two things this run taught the app:
+
+- **Small payouts cost more than they pay.** Every payout output must hold the ledger minimum (about 1.16 ADA), so a
+  0.5% fee of a few lovelace is topped up to 1.16 ADA by whoever builds the transaction. The Withdraw card shows the
+  wallet's net gain and warns when it is negative; the Cancel dialog subtracts the top-ups and the network fee.
+- **Lace can list a UTxO it has already spent** for a minute after its own transaction. The builder then used it as
+  collateral and the node refused the Cancel (`InsufficientCollateral`). Every builder now sees the wallet through
+  `withoutSpent` in `src/drip.ts`, which drops UTxOs that Koios reports as spent.
+
 ## How it talks to the chain
 
 - **Reads** go to [Koios](https://preprod.koios.rest) Preprod, which needs no API key, so no secret is ever shipped to the

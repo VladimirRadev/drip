@@ -795,10 +795,13 @@ input[type="radio"] {
 }
 .split th span {
   display: block;
+  font-weight: 400;
 }
 .split td {
   text-align: right;
   font-weight: 700;
+  white-space: nowrap;
+  padding-left: 1rem;
 }
 .split-total th,
 .split-total td {
