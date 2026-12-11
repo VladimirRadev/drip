@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { BuiltTx } from "@meshsdk/core";
 import { DEPLOYMENT, listStreams, readSettings, type SettingsView, type Stream } from "./drip";
 import { DEMO, DEMO_ME, demoStreams } from "./demo";
-import { useWallet, type Cip30Api } from "./wallet";
+import { useWallet, type Connected } from "./wallet";
 import { txErrorText } from "./errors";
 import { Header } from "./Header";
 import { Streams } from "./Streams";
@@ -24,7 +24,7 @@ export function useNow(ms: number): number {
 }
 
 /** Build, sign, submit and confirm one transaction; true once it is in a block. */
-export type RunTx = (label: string, build: (api: Cip30Api) => Promise<BuiltTx>) => Promise<boolean>;
+export type RunTx = (label: string, build: (wallet: Connected) => Promise<BuiltTx>) => Promise<boolean>;
 
 const REFRESH_MS = 30_000;
 
@@ -40,7 +40,8 @@ export default function App() {
   useEffect(() => {
     const onHash = () => {
       setRoute(routeOf(location.hash));
-      document.getElementById("main")?.focus();
+      document.getElementById("main")?.focus({ preventScroll: true });
+      scrollTo(0, 0);
     };
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);
@@ -74,7 +75,7 @@ export default function App() {
     const id = Date.now();
     setEvents((list) => [{ id, label, status: "building" }, ...list]);
     try {
-      const built = await build(wallet.api);
+      const built = await build(wallet);
       patch(id, { status: "signing" });
       await built.sign({ signers: [wallet.api] });
       patch(id, { status: "submitting" });

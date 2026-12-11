@@ -29,8 +29,8 @@ export function demoStreams(now: number): Stream[] {
       feeBps: 25,
       feeAddress: OTHER_ADDR,
     };
-    const id = `d${i}`.padEnd(64, "0");
-    return { id, datum, utxo: { input: { txHash: id, outputIndex: 0 }, output: { address: "", amount: [] } } };
+    const streamId = `d${i}`.padEnd(64, "0");
+    return { streamId, datum, utxo: { input: { txHash: streamId, outputIndex: 0 }, output: { address: "", amount: [] } } };
   };
   return [
     make(1, true, 3000, now - 9 * D, 30 * D, 600),

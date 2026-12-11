@@ -4,11 +4,11 @@ import {
   buildCancel,
   buildWithdraw,
   CANCEL_TTL_MS,
-  cancelQuote,
+  cancelSplit,
   chainNow,
   earnedAt,
   feeOf,
-  withdrawableAt,
+  withdrawable,
   type Stream,
 } from "./drip";
 import { addressUrl, formatAda, formatBps, formatDateTime, formatDuration, formatRate, shortAddress, shortHash } from "./format";
@@ -52,7 +52,7 @@ export function Streams({ streams, me, loading, error, canAct, connected, runTx 
           ) : (
             <div className="grid">
               {incoming.map((s) => (
-                <IncomingCard key={s.id} stream={s} canAct={canAct} runTx={runTx} />
+                <IncomingCard key={s.streamId} stream={s} canAct={canAct} runTx={runTx} />
               ))}
             </div>
           )}
@@ -73,7 +73,7 @@ export function Streams({ streams, me, loading, error, canAct, connected, runTx 
           ) : (
             <div className="grid">
               {outgoing.map((s) => (
-                <OutgoingCard key={s.id} stream={s} canAct={canAct} runTx={runTx} />
+                <OutgoingCard key={s.streamId} stream={s} canAct={canAct} runTx={runTx} />
               ))}
             </div>
           )}
@@ -116,7 +116,7 @@ function Hero() {
 
 function Summary({ incoming, outgoing }: { incoming: Stream[]; outgoing: Stream[] }) {
   const now = useNow(TICK_MS);
-  const available = incoming.reduce((a, s) => a + withdrawableAt(s.datum, now), 0n);
+  const available = incoming.reduce((a, s) => a + withdrawable(s.datum, now), 0n);
   const locked = outgoing.reduce((a, s) => a + s.datum.total - earnedAt(s.datum.total, s.datum.start, s.datum.end, now), 0n);
   const perDay = (list: Stream[]) =>
     list
@@ -206,29 +206,29 @@ function IncomingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
   const now = useNow(TICK_MS);
   const [busy, setBusy] = useState(false);
   const d = stream.datum;
-  const available = withdrawableAt(d, now);
+  const available = withdrawable(d, now);
   const phase = phaseOf(stream, now);
 
   const withdraw = async () => {
     setBusy(true);
-    await runTx("Withdraw", async (api) => {
+    await runTx("Withdraw", async (wallet) => {
       // The validator reads "now" from the validity lower bound: use the chain's clock.
       const at = await chainNow();
-      const amount = withdrawableAt(d, at);
+      const amount = withdrawable(d, at);
       if (amount <= 0n) throw new Error("Nothing has accrued yet on the chain clock. Try again in a few seconds.");
-      return buildWithdraw(api, stream, amount, at);
+      return buildWithdraw(wallet, stream, amount, at);
     });
     setBusy(false);
   };
 
   return (
-    <article className="card" aria-labelledby={`s-${stream.id}`}>
+    <article className="card" aria-labelledby={`s-${stream.streamId}`}>
       <header className="card-head">
         <span className={`badge badge-${phase}`}>{PHASE_LABEL[phase]}</span>
         <Party label="from" address={d.payerAddress} />
       </header>
-      <h3 id={`s-${stream.id}`} className="sr-only">
-        Incoming stream {shortHash(stream.id)}
+      <h3 id={`s-${stream.streamId}`} className="sr-only">
+        Incoming stream {shortHash(stream.streamId)}
       </h3>
       <div>
         <span className="label">Available to withdraw</span>
@@ -266,7 +266,7 @@ function IncomingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
           {!canAct
             ? "Connect the payee wallet to withdraw."
             : available > 0n
-              ? `You receive ≈ ${formatAda(available - feeOf(available, d.feeBps), 2)} ₳ after the fee.`
+              ? `You receive ≈ ${formatAda(available - feeOf(d.feeBps, available), 2)} ₳ after the fee.`
               : "Nothing has accrued yet."}
         </span>
       </div>
@@ -282,13 +282,13 @@ function OutgoingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
   const phase = phaseOf(stream, now);
 
   return (
-    <article className="card" aria-labelledby={`s-${stream.id}`}>
+    <article className="card" aria-labelledby={`s-${stream.streamId}`}>
       <header className="card-head">
         <span className={`badge badge-${phase}`}>{PHASE_LABEL[phase]}</span>
         <Party label="to" address={d.payeeAddress} />
       </header>
-      <h3 id={`s-${stream.id}`} className="sr-only">
-        Outgoing stream {shortHash(stream.id)}
+      <h3 id={`s-${stream.streamId}`} className="sr-only">
+        Outgoing stream {shortHash(stream.streamId)}
       </h3>
       <div>
         <span className="label">Streamed so far</span>
@@ -328,7 +328,7 @@ function OutgoingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
           onClose={() => setConfirming(false)}
           onConfirm={() => {
             setConfirming(false);
-            runTx("Cancel stream", async (api) => buildCancel(api, stream, (await chainNow()) + CANCEL_TTL_MS));
+            runTx("Cancel stream", async (wallet) => buildCancel(wallet, stream, (await chainNow()) + CANCEL_TTL_MS));
           }}
         />
       )}
@@ -339,7 +339,8 @@ function OutgoingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
 function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose: () => void; onConfirm: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const now = useNow(TICK_MS);
-  const q = cancelQuote(stream.datum, now + CANCEL_TTL_MS);
+  const q = cancelSplit(stream.datum, now + CANCEL_TTL_MS);
+  const deposit = stream.datum.deposit;
 
   useEffect(() => {
     ref.current?.showModal();
@@ -361,7 +362,7 @@ function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose:
               Payee receives
               <span className="muted small"> to {shortAddress(stream.datum.payeeAddress)}</span>
             </th>
-            <td className="ticker">{formatAda(q.toPayee)} ₳</td>
+            <td className="ticker">{formatAda(q.payeeShare)} ₳</td>
           </tr>
           <tr>
             <th scope="row">Protocol fee ({formatBps(stream.datum.feeBps)})</th>
@@ -370,9 +371,9 @@ function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose:
           <tr className="split-total">
             <th scope="row">
               You get back
-              <span className="muted small"> unearned {formatAda(q.toPayer, 2)} + deposit {formatAda(q.deposit, 2)}</span>
+              <span className="muted small"> unearned {formatAda(q.payerRefund, 2)} + deposit {formatAda(deposit, 2)}</span>
             </th>
-            <td className="ticker">{formatAda(q.toPayer + q.deposit)} ₳</td>
+            <td className="ticker">{formatAda(q.payerRefund + deposit)} ₳</td>
           </tr>
         </tbody>
       </table>
@@ -421,8 +422,8 @@ function NetworkList({ streams, loading }: { streams: Stream[]; loading: boolean
             </thead>
             <tbody>
               {streams.map((s) => (
-                <tr key={s.id}>
-                  <td className="mono">{shortHash(s.id)}</td>
+                <tr key={s.streamId}>
+                  <td className="mono">{shortHash(s.streamId)}</td>
                   <td className="mono">{shortAddress(s.datum.payerAddress, 10, 4)}</td>
                   <td className="mono">{shortAddress(s.datum.payeeAddress, 10, 4)}</td>
                   <td className="num">{formatAda(s.datum.total, 2)} ₳</td>

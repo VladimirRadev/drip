@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { RunTx } from "./App";
 import { buildCreate, type SettingsView } from "./drip";
-import { formatAda, formatDateTime, formatDuration, formatRate, shortAddress } from "./format";
+import { formatAda, formatBps, formatDateTime, formatDuration, formatRate, shortAddress } from "./format";
 import { UNIT_MS, validateCreate, type CreateErrors, type CreateForm, type DurationUnit } from "./validate";
 import type { Connected } from "./wallet";
 
@@ -29,7 +29,7 @@ export function CreateStream({ wallet, canAct, settings, runTx }: Props) {
       return;
     }
     setBusy(true);
-    const ok = await runTx("Create stream", (api) => buildCreate(api, value));
+    const ok = await runTx("Create stream", (wallet) => buildCreate(wallet, value));
     setBusy(false);
     if (ok) {
       setForm(EMPTY);
@@ -201,8 +201,8 @@ export function CreateStream({ wallet, canAct, settings, runTx }: Props) {
             A small ADA deposit keeps the stream's UTxO above the ledger minimum; it comes back to you when the stream ends.
           </li>
           <li>
-            The protocol fee (at most 1%, fixed when the stream is created) is taken from each payout to the payee. You never
-            pay it on refunds.
+            The protocol fee{settings ? ` (now ${formatBps(settings.feeBps)})` : ""} is fixed when the stream is created and taken
+            from each payout to the payee, never from your refund. The validator caps it at 1%.
           </li>
           <li>The stream gets a unique NFT, so every wallet and explorer can tell a real stream from a copy.</li>
         </ul>
