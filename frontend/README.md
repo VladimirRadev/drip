@@ -3,6 +3,8 @@
 The web app for Drip: create a payment stream, watch it accrue every 100 ms, withdraw as the payee, cancel as the payer
 with an exact preview of the split, and read the protocol Settings. Vite + React + MeshJS 2.0.1 on Cardano **Preprod**.
 
+**Live:** https://drip-streams.netlify.app (demo data without a wallet: https://drip-streams.netlify.app/?demo).
+
 ![Streams](docs/streams.png)
 
 | Screen | Screenshot |

@@ -3,6 +3,9 @@
 **Team:** Vladimir Radev (solo) · Cardano DevX Hackathon 2026 · built with `cardano-init` 0.6.1 and IOG's
 ContractsLibrary v0.2.0 (Aiken + MeshJS) · deployed on **preprod**
 
+**Live app:** https://drip-streams.netlify.app (preprod; connect a CIP-30 wallet such as Lace set to Preprod, or open
+https://drip-streams.netlify.app/?demo to look around without one). Frontend docs: [`frontend/README.md`](frontend/README.md).
+
 A payer locks ADA (or one native token) for a payee over a time window `[start, end]`. The payee's balance grows every
 second and the payee withdraws whatever has accrued, whenever it wants. The payer can cancel at any time: in **one
 transaction** the payee receives everything earned up to that moment and the payer gets the rest back. A protocol fee
