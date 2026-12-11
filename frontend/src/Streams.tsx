@@ -261,6 +261,16 @@ function IncomingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
           <dd>{formatBps(d.feeBps)}, held in the stream and paid once when it closes</dd>
         </div>
       </dl>
+      {d.payee.kind === "script" && (
+        // The validator binds payee_address only for key payees; a script payee must check it.
+        <p className="alert" role="note">
+          The payee is a script. If the payer cancels, the payee&apos;s share goes to{" "}
+          <a className="mono" href={addressUrl(d.payeeAddress)} target="_blank" rel="noreferrer">
+            {shortAddress(d.payeeAddress)}
+          </a>
+          . The contract can bind only key payees to their address: check that this address belongs to the payee.
+        </p>
+      )}
       <div className="card-foot">
         <button className="btn btn-primary" onClick={withdraw} disabled={!canAct || busy || available <= 0n}>
           {busy ? "Withdrawing…" : "Withdraw"}
