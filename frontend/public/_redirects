@@ -1,0 +1,2 @@
+# Koios answers browsers without CORS headers: proxy it same-origin (see src/drip.ts).
+/koios/*  https://preprod.koios.rest/api/v1/:splat  200

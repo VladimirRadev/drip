@@ -25,7 +25,7 @@ export type CreateForm = {
 export type CreateErrors = Partial<Record<keyof CreateForm, string>>;
 
 /** ADA kept aside for the stream UTxO's deposit and the network fee. */
-export const RESERVE_LOVELACE = 3n * LOVELACE_PER_ADA;
+export const RESERVE_LOVELACE = 4n * LOVELACE_PER_ADA;
 const MIN_TOTAL = LOVELACE_PER_ADA;
 const MAX_SPAN_MS = 10 * 365 * 86_400_000;
 

@@ -33,11 +33,17 @@ export type Stream = StreamUtxo;
 
 export const NETWORK = "preprod" as const;
 export const NETWORK_ID = 0;
-export const KOIOS_URL = "https://preprod.koios.rest/api/v1";
+// Koios preprod, through a same-origin path: Koios answers browsers without an
+// Access-Control-Allow-Origin header, so the dev server (vite.config.ts) and
+// Netlify (public/_redirects) proxy /koios/* to https://preprod.koios.rest/api/v1/*.
+export const KOIOS_URL = "/koios";
 
-// Not `new KoiosProvider(KOIOS_URL)`: the URL form always sends
-// "Authorization: Bearer undefined", which Koios answers with HTTP 403.
+// The network-name form, not `new KoiosProvider(url)`: the URL form always
+// sends "Authorization: Bearer undefined", which Koios answers with HTTP 403.
 export const provider = new KoiosProvider("preprod");
+// shortcut: re-points Mesh's internal axios instance at the proxy; revisit if
+// a Mesh release lets KoiosProvider take a base URL without a token.
+(provider as unknown as { _axiosInstance: { defaults: { baseURL: string } } })._axiosInstance.defaults.baseURL = KOIOS_URL;
 const newBuilder = () => new TxBuilder({ network: NETWORK, provider });
 
 // The preprod Settings deployment lane A's CLI writes (public data: a seed

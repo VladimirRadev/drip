@@ -28,7 +28,7 @@ describe("validateCreate", () => {
     expect(err("1.1234567")).toMatch(/6 decimals/);
     expect(err("0.5")).toMatch(/at least 1 ADA/);
     expect(err("100", 101_000_000n)).toMatch(/holds 101.00 ADA/);
-    expect(err("100", 103_000_000n)).toBeUndefined();
+    expect(err("100", 104_000_000n)).toBeUndefined();
   });
 
   it("checks start and duration", () => {
