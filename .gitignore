@@ -23,3 +23,12 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Devnet run leftovers (Yaci DevKit)
+devnet/.yaci-devnet.log
+devnet/logs/
+devnet/yaci-cli.history
+
+# Aiken build output
+on-chain/build/
+on-chain/plutus.json
