@@ -148,6 +148,10 @@ wallet's recipient allow-lists do not apply to it (its spending limits still bou
 - `payee_address` must be a key address: a cancel pays the payee with an inline datum, and a script address (for example
   a smart wallet, which only spends UTxOs holding its NFT) could lock it. The off-chain builders and the CLI refuse a
   script `payee_address`; the validator does not. A script `payee` (withdraw-0 credential) with a key address is fine.
+- A script `payee`'s `payee_address` cannot be bound on-chain: the only address the script owns is one whose payment
+  credential is that script, and a withdraw-0 script cannot spend from it, so funds sent there would be locked. The
+  payer chooses the key address, so a script payee must check `payee_address` before relying on a stream; the
+  frontend shows a warning for streams with a script payee.
 - A payee can make a pending cancel fail by withdrawing first (the cancel spends a UTxO that is gone); the payer
   rebuilds it against the new UTxO. Nothing is lost.
 - Very large `start`/`end` values only delay the payer's own funds; nothing else depends on them.

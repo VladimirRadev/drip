@@ -98,7 +98,7 @@ In short:
 | Pause traps earned money | impossible: pause blocks Create only |
 | Admin raises the fee of a live stream, or closes Settings to freeze streams | impossible: fee terms are in the datum, Withdraw and Cancel never read Settings |
 
-**Tests:** 125 Aiken tests (121 unit + 4 property-based with `aiken-lang/fuzz`; every attack is a named test that
+**Tests:** 126 Aiken tests (122 unit + 4 property-based with `aiken-lang/fuzz`; every attack is a named test that
 changes exactly one thing of a valid transaction), 65 vitest tests (shared vectors, codec, builders) and two Yaci
 devnet end-to-end tests: (1) create, partial withdraw with no fee output, pause, refused create, final withdraw with
 burn, whole fee and deposit refund, cancel while paused; (2) a 2-of-3 smart wallet funds a stream, a cancel with one signature is refused, a cancel with
@@ -211,6 +211,9 @@ scripts/     gen-vectors.mjs (renders the vectors into the Aiken test module)
 - `payee_address` must be a key address. A cancel pays the payee with an inline datum, and a script address (for
   example a smart wallet, which spends only UTxOs that hold its NFT) could lock that payout. The builders and the CLI
   refuse a script `payee_address`; the validator does not check it.
+- A script payee's `payee_address` cannot be bound on-chain (an address at the payee's own withdraw-0 script would
+  lock the funds), so the payer picks that key address. A script payee must check `payee_address` before relying on
+  the stream; the frontend shows a warning.
 - A smart-wallet payer's cancel refund goes wherever the M-of-N cancel transaction sends it. The wallet's spending
   limits still bound what was streamed out, but its recipient allow-lists do not apply to the refund.
 - A payee can make a pending cancel fail by withdrawing first; the payer rebuilds the cancel. Very large `start`/`end`

@@ -5,9 +5,10 @@
 //// membership change made through Settings propose -> apply applies here too.
 ////
 //// A stream whose `payer` is `Script(<this hash>)` is cancelled by the same
-//// M-of-N that guards the wallet; the wallet's delegated spender scripts
-//// (spending limits, allow lists) still guard every payment out of the wallet
-//// that funds a stream.
+//// M-of-N that guards the wallet. Funding a stream is a wallet `Spend`, so the
+//// wallet's spending limits bound what can be streamed out. The Cancel refund
+//// goes wherever the M-of-N cancel transaction sends it: the wallet's
+//// recipient allow lists do not apply to it (see spec/stream.md).
 
 use aiken/crypto.{VerificationKeyHash}
 use cardano/address.{Credential, Script, from_script}

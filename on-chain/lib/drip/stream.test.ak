@@ -1125,9 +1125,18 @@ test withdraw_taking_the_held_fee_fails() fail {
   )
 }
 
+/// The premise of the next test, checked where it can actually fail: a `fail`
+/// test also passes when an `expect` or a `False` premise fails, so the
+/// premise is asserted in a normal test instead.
+test split_withdrawals_fee_premise() {
+  let d = ada_stream()
+  fee_of(d, 199) == 0 && fee_of(d, 398) == 1
+}
+
 test split_withdrawals_cannot_dodge_the_fee() fail {
   // 199 lovelace at a time has a floored per-withdraw fee of 0. The fee is on
-  // the cumulative amount, so the second withdraw must hold fee_of(398) = 1.
+  // the cumulative amount, so the second withdraw must hold fee_of(398) = 1
+  // (premise checked in split_withdrawals_fee_premise).
   let d = StreamDatum { ..ada_stream(), withdrawn: 199 }
   let next = StreamDatum { ..d, withdrawn: 398 }
   let no_fee_value = expected_value(
@@ -1139,7 +1148,7 @@ test split_withdrawals_cannot_dodge_the_fee() fail {
     ..withdraw_tx(d, 199, mid()),
     outputs: [Output { ..stream_output(next, 0), value: no_fee_value }],
   }
-  fee_of(next, 398) == 1 && run_withdraw(d, 199, tx)
+  run_withdraw(d, 199, tx)
 }
 
 /// The final withdraw (the last 600 of 1,000 ADA) with the tagged deposit
