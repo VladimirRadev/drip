@@ -1,0 +1,101 @@
+# drip-off-chain API (for the frontend and other consumers)
+
+Import from the package root (`import { ... } from "drip-off-chain"`): `src/stream.ts` and `src/settings.ts`. Both are
+browser-safe (no Node imports). `drip-off-chain/node` (`src/node.ts`) is Node-only (dotenv, mnemonic wallet).
+
+Every action returns Mesh 2 `TxBuilder` parts, in the style of `@contracts-library/meshjs`, so it can be combined with
+library parts in one transaction. Build, sign and submit with the connected wallet:
+
+```ts
+const builder = new TxBuilder({ network: "preprod", provider });   // provider: e.g. new KoiosProvider("https://preprod.koios.rest/api/v1")
+const built = await builder.build(parts, { payer: wallet });        // wallet: a Mesh TxWallet (CIP-30 browser wallet)
+await built.sign(); await built.submit();                           // built.txHash
+```
+
+Amounts are `bigint` (lovelace for ADA, base units for tokens). Times are POSIX **milliseconds** (`number`). Use the
+chain tip time (`chainTime(provider)`) as "now" for transactions, not the local clock.
+
+## Deployment (preprod)
+
+`off-chain/settings.preprod.json` holds the Settings deployment (`SettingsDeployment`) once it is launched. Everything
+else is derived from it:
+
+```ts
+const settingsRef = settingsRefFor(deployment, 0);   // { policyId, tokenName, address } of the Settings NFT
+const settings = new ProtocolSettings({ provider, wallet, network: "preprod", deployment });
+```
+
+## Types
+
+```ts
+type Credential = { kind: "key"; hash: string } | { kind: "script"; hash: string };   // from @contracts-library/meshjs
+type SettingsRef = { policyId: string; tokenName: string; address: string };
+type StreamDatum = {
+  payer: Credential; payerAddress: string;      // payer authorizes Cancel; payerAddress gets the deposit back
+  payee: Credential; payeeAddress: string;      // payee authorizes Withdraw; payeeAddress gets its share on Cancel
+  assetPolicy: string; assetName: string;       // "" "" = ADA; assetName is hex
+  total: bigint; start: number; end: number;    // total streamed linearly over [start, end] (ms)
+  withdrawn: bigint;                            // already paid out (fee included)
+  deposit: bigint;                              // lovelace owned by the payer (min-ADA), default 2 ADA
+  feeBps: number; feeAddress: string;           // copied from Settings at creation, fixed for the stream's life
+};
+type StreamUtxo = { utxo: UTxO; datum: StreamDatum; streamId: string };   // streamId = NFT name (hex, 32 bytes)
+type StreamSettingsValue = { paused: boolean; feeBps: number; feeAddress: string };
+type SettingsState = StreamSettingsValue & { pending: { value: StreamSettingsValue; applyAfter: number } | null };
+```
+
+## Reading
+
+| Function | Returns |
+|---|---|
+| `findStreams(fetcher, settingsRef, networkId, stakeKeyHashes?)` | `Promise<StreamUtxo[]>`: all live streams. Payee view: filter `s.datum.payee.hash === myKeyHash`; payer view: `s.datum.payer.hash`. |
+| `toStreamUtxo(utxo, policyId, networkId)` | `StreamUtxo \| undefined` |
+| `decodeStreamDatum(cbor, networkId)` | `StreamDatum` |
+| `earnedAt(total, start, end, nowMs)` | `bigint`: earned by `nowMs` (same curve as on-chain; use it for the live ticker) |
+| `withdrawable(datum, nowMs)` | `bigint`: earned minus withdrawn, >= 0 (fee included) |
+| `feeOf(feeBps, amount)` | `bigint` |
+| `cancelSplit(datum, nowMs)` | `{ due, fee, payeeShare, payerRefund }` |
+| `streamIdOf({ txHash, outputIndex })` | `string`: id a create with this seed will mint |
+| `streamPolicyId(settingsRef)`, `streamAddress(settingsRef, networkId, stakeKeyHash?)`, `streamScript(settingsRef)` | ids / address / `PlutusScript` |
+| `findSettingsUtxo(fetcher, settingsRef)` | `Promise<UTxO \| undefined>` |
+| `chainTime(fetcher)` | `Promise<number>`: tip time in ms (Blockfrost, Yaci and Koios providers) |
+| `new ProtocolSettings({ provider, wallet, network, deployment })` | `.ref`, `.read(): Promise<SettingsState>`, `.fetch()`, `.propose(value, now?)`, `.apply(now?)` |
+
+## Building transactions
+
+```ts
+createStreamParts(p: {
+  settings: SettingsRef;
+  settingsUtxo: UTxO;                                   // findSettingsUtxo(...)
+  fee: { feeBps: number; feeAddress: string };          // (await settings.read()) works directly
+  seedUtxo: UTxO;                                       // a key-locked UTxO of the paying wallet (Mesh UTxO shape)
+  terms: { payer; payerAddress; payee; payeeAddress; assetPolicy?; assetName?; total; start; end; deposit? };
+  networkId: number;
+  stakeKeyHash?: string;                                // optional: lock at the script address staked to this key
+}): { parts: PartEntry[]; streamId: string; address: string; datum: StreamDatum }
+
+withdrawParts(p: {
+  settings: SettingsRef; stream: StreamUtxo;
+  amount: bigint;                                       // 0 < amount <= withdrawable(datum, validFrom)
+  validFrom: number;                                    // chain tip time
+  payeeAuthorizer?: ScriptAuthorizer;                   // only for a script payee
+}): PartEntry[]
+
+cancelParts(p: {
+  settings: SettingsRef; stream: StreamUtxo;
+  validUntil: number;                                   // > chain tip; payee is paid earned(validUntil); e.g. tip + 180_000
+  payerAuthorizer?: ScriptAuthorizer;                   // only for a script payer (smart wallet)
+}): PartEntry[]
+```
+
+- **Create** fails on-chain while Settings `paused` is true. Withdraw and Cancel never read Settings.
+- **Withdraw** sends the payee's money to the builder's change address (the connected wallet). When the last unit is
+  taken, the NFT is burned and the deposit goes back to `payerAddress`.
+- **Cancel** pays `payeeShare` to `payeeAddress` and the fee to `feeAddress`; the rest and the deposit go to the
+  builder's change address.
+- A seed UTxO for create in the browser: take one from `await wallet.getUtxos()` (Mesh `UTxO` shape) that holds only ADA.
+
+Admin (Settings): `settings.propose({ paused, feeBps, feeAddress })` then, after `applyAfter`, `settings.apply()`. Only
+the deployment's `authKeyHash` key can do it. `feeBps` is capped at 100 on-chain.
+
+Constants: `MAX_FEE_BPS = 100`, `DEFAULT_DEPOSIT = 2_000_000n`, `LANGUAGE_VERSION = "V3"`.

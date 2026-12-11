@@ -10,6 +10,8 @@ import {
 } from "./settings.js";
 
 // Offline: Settings script derivation and datum encoding are pure.
+const FEE_ADDRESS =
+  "addr_test1qqre5vfagave948ag6z7f5myv2ff9ls47zz259u6satca9r9r6wkrwldmm4s6hcy7x3wvz3z04tldrsxxxlyxlcs5nxqwdf7ts";
 const DEPLOYMENT: SettingsDeployment = {
   seedUtxo: {
     txHash: "0000000000000000000000000000000000000000000000000000000000000000",
@@ -34,31 +36,30 @@ describe("ProtocolSettings off-chain", () => {
     );
   });
 
-  it.each([true, false])("round-trips pause_protocol = %s through the datum", (paused) => {
+  it.each([true, false])("round-trips pause_protocol = %s and the fee through the datum", (paused) => {
+    const value = { paused, feeBps: 50, feeAddress: FEE_ADDRESS };
+    const next = { paused: !paused, feeBps: 100, feeAddress: FEE_ADDRESS };
     const cbor = serializeData(
       settingsDatumToData({
-        current: protocolSettingsData(paused),
-        next: protocolSettingsData(!paused),
+        current: protocolSettingsData(value),
+        next: protocolSettingsData(next),
         nextApply: 1_700_000_000_000,
       }),
       "Mesh",
     );
-    expect(decodeSettings(cbor).state).toEqual({
-      paused,
-      pending: { paused: !paused, applyAfter: 1_700_000_000_000 },
+    expect(decodeSettings(cbor, 0).state).toEqual({
+      ...value,
+      pending: { value: next, applyAfter: 1_700_000_000_000 },
     });
   });
 
   it("decodes a datum with no pending proposal", () => {
+    const value = { paused: false, feeBps: 0, feeAddress: FEE_ADDRESS };
     const cbor = serializeData(
-      settingsDatumToData({
-        current: protocolSettingsData(false),
-        next: null,
-        nextApply: null,
-      }),
+      settingsDatumToData({ current: protocolSettingsData(value), next: null, nextApply: null }),
       "Mesh",
     );
-    expect(decodeSettings(cbor).state).toEqual({ paused: false, pending: null });
+    expect(decodeSettings(cbor, 0).state).toEqual({ ...value, pending: null });
   });
 
   it("rejects a value that is not a ProtocolSettings record", () => {
@@ -66,6 +67,6 @@ describe("ProtocolSettings off-chain", () => {
       settingsDatumToData({ current: mConStr0([5]), next: null, nextApply: null }),
       "Mesh",
     );
-    expect(() => decodeSettings(cbor)).toThrow(/not a ProtocolSettings record/);
+    expect(() => decodeSettings(cbor, 0)).toThrow(/not a ProtocolSettings record/);
   });
 });

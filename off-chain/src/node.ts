@@ -4,18 +4,19 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  KoiosProvider,
   MeshWallet,
   type NetworkInput,
+  networkConfig,
   YaciProvider,
 } from "@meshsdk/core";
 
-import { GiftCardContract } from "./contract.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
 // Settings deployment, and wiring up a provider + wallet. Importing this in a
 // browser bundle would pull in `node:fs` (via dotenv); frontends import the
-// package root ("." → ./contract + ./settings), which already carries the
+// package root ("." → ./stream + ./settings), which already carries the
 // bundled blueprint, and build their own BrowserWallet.
 
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
@@ -32,15 +33,23 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
 //     YaciProvider against its Blockfrost-compatible API; no API key is
 //     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
-//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
-//     DEMETER_API_KEY.
-export type ChainProvider = BlockfrostProvider | YaciProvider;
+//   • INDEXER_URL absent, DEMETER_API_KEY set → Demeter's Blockfrost-compatible
+//     API.
+//   • neither → Koios (key-free public API; KOIOS_URL overrides the default).
+export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; url: string };
+  | { kind: "blockfrost"; url: string }
+  | { kind: "koios"; url: string };
 
-export type GiftCardEnv = {
+const KOIOS_URLS = {
+  preview: "https://preview.koios.rest/api/v1",
+  preprod: "https://preprod.koios.rest/api/v1",
+  mainnet: "https://api.koios.rest/api/v1",
+} as const;
+
+export type DripEnv = {
   network: Network;
   networkId: 0 | 1;
   provider: ProviderConfig;
@@ -48,7 +57,7 @@ export type GiftCardEnv = {
 };
 
 export type EnvResult =
-  | { ok: true; env: GiftCardEnv }
+  | { ok: true; env: DripEnv }
   | { ok: false; missing: string[] };
 
 /**
@@ -57,10 +66,9 @@ export type EnvResult =
  * and the gitignored `.env.local` for secrets) without overriding anything
  * already set in `process.env`.
  *
- * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
- * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
- * default preview).
+ * Requires MNEMONIC. The chain is a local devnet when INDEXER_URL is set,
+ * else Demeter when DEMETER_API_KEY is set, else Koios (no key).
+ * CARDANO_NETWORK is optional (preview | preprod | mainnet; default preview).
  */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
@@ -84,11 +92,10 @@ export function loadEnv(
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else {
     const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
-    provider = {
-      kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
-    };
+    const known = network in NETWORK_IDS ? network : "preview";
+    provider = apiKey
+      ? { kind: "blockfrost", url: demeterUrl(known, apiKey) }
+      : { kind: "koios", url: (process.env.KOIOS_URL ?? "").trim() || KOIOS_URLS[known] };
   }
 
   // A signing wallet is needed in both modes.
@@ -114,6 +121,7 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
+  if (config.kind === "koios") return new KoiosProvider(config.url);
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
   return new BlockfrostProvider(config.url);
 }
@@ -126,7 +134,7 @@ export function createProvider(config: ProviderConfig): ChainProvider {
  * the latest block's time and slot.
  */
 export async function resolveNetwork(
-  env: GiftCardEnv,
+  env: DripEnv,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
   if (env.provider.kind !== "yaci") return env.network;
@@ -160,8 +168,14 @@ export async function resolveNetwork(
 /**
  * Where the Settings deployment is persisted. It names public chain data (a
  * seed UTxO and a key hash), so committing it is safe; it is per network, and
- * a reset devnet needs a fresh `just settings-init`.
+ * a reset devnet needs a fresh `just settings-init`. One file per network
+ * (`settings.<network>.json`), so a devnet run never overwrites the preprod
+ * deployment.
  */
+export function deploymentFile(env: Pick<DripEnv, "network" | "provider">): string {
+  return env.provider.kind === "yaci" ? "settings.devnet.json" : `settings.${env.network}.json`;
+}
+
 export const DEPLOYMENT_FILE = "settings.json";
 
 export function loadDeployment(path = DEPLOYMENT_FILE): SettingsDeployment | null {
@@ -180,7 +194,7 @@ export function saveDeployment(
  * Wire up a provider (Yaci devnet or Demeter, per the environment) and a
  * mnemonic-backed MeshWallet. The wallet is initialized and ready to use.
  */
-export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
+export async function createWalletFromEnv(env: DripEnv): Promise<{
   wallet: MeshWallet;
   provider: ChainProvider;
 }> {
@@ -200,32 +214,25 @@ export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
 }
 
 /**
- * Wire up the provider, the wallet, the Settings instance in `deployment`, and
- * a GiftCardContract gated by it. Backend convenience; a frontend constructs
- * ProtocolSettings / GiftCardContract directly with its own wallet.
+ * Wire up the provider, the wallet, the network and the Settings instance in
+ * `deployment`. Backend convenience; a frontend constructs ProtocolSettings
+ * directly with its own wallet and calls the ./stream parts functions.
  */
-export async function createGiftCardContractFromEnv(options: {
-  env: GiftCardEnv;
+export async function connectFromEnv(options: {
+  env: DripEnv;
   deployment: SettingsDeployment;
 }): Promise<{
-  contract: GiftCardContract;
   settings: ProtocolSettings;
   wallet: MeshWallet;
   provider: ChainProvider;
+  network: NetworkInput;
+  networkId: number;
 }> {
   const { env, deployment } = options;
   const { wallet, provider } = await createWalletFromEnv(env);
   const network = await resolveNetwork(env, provider);
-
   const settings = new ProtocolSettings({ provider, wallet, network, deployment });
-  const contract = new GiftCardContract({
-    provider,
-    network,
-    wallet,
-    settings: settings.ref,
-  });
-
-  return { contract, settings, wallet, provider };
+  return { settings, wallet, provider, network, networkId: networkConfig(network).networkId };
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

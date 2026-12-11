@@ -1,11 +1,10 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point: the framework-agnostic core, importable from a backend
+// or a frontend:
 //
-//   import { GiftCardContract, ProtocolSettings } from "drip-off-chain";
+//   import { createStreamParts, withdrawParts, ProtocolSettings } from "drip-off-chain";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables, persisting the Settings deployment) live behind the
-// "drip-off-chain/node" subpath so they never reach a browser
-// bundle.
-export * from "./contract.js";
+// Node-only helpers (reading .env, building a wallet from a mnemonic,
+// persisting the Settings deployment) live behind "drip-off-chain/node" so
+// they never reach a browser bundle.
+export * from "./stream.js";
 export * from "./settings.js";
