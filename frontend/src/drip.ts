@@ -71,11 +71,24 @@ export const CANCEL_TTL_MS = 5 * 60_000;
 export const FEE_OUTPUT_MIN = 1_160_000n;
 export const NETWORK_FEE_ESTIMATE = 450_000n;
 
+/** ADA the transaction builder adds so that a payout output holds the ledger minimum. */
+const topUp = (payout: bigint) => (payout > 0n && payout < FEE_OUTPUT_MIN ? FEE_OUTPUT_MIN - payout : 0n);
+
+/**
+ * A Cancel at `at`, as the payer's wallet sees it: the validator's split, the
+ * min-ADA top-ups of the payee and fee outputs (paid by the payer), and the
+ * estimated network fee.
+ */
+export function cancelPreview(d: StreamDatum, at: number) {
+  const split = cancelSplit(d, at);
+  const topUps = topUp(split.payeeShare) + topUp(split.fee);
+  return { ...split, topUps, payerNet: split.payerRefund + d.deposit - topUps - NETWORK_FEE_ESTIMATE };
+}
+
 /** What a withdrawal of `amount` adds to the payee's wallet, after the fee, its top-up and the network fee. */
 export function withdrawNet(d: StreamDatum, amount: bigint): bigint {
   const fee = feeOf(d.feeBps, amount);
-  const topUp = fee > 0n && fee < FEE_OUTPUT_MIN ? FEE_OUTPUT_MIN - fee : 0n;
-  return amount - fee - topUp - NETWORK_FEE_ESTIMATE;
+  return amount - fee - topUp(fee) - NETWORK_FEE_ESTIMATE;
 }
 
 // ---------------------------------------------------------------- chain reads

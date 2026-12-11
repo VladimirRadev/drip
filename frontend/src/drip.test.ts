@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type Data, mConStr0, mConStr1, serializeData } from "@meshsdk/core";
 import { addressToData } from "@contracts-library/meshjs";
 import { toStreamUtxo } from "drip-off-chain";
-import { cancelSplit, earnedAt, koiosToUtxo, NETWORK_ID, withdrawNet, type KoiosUtxo } from "./drip";
+import { cancelPreview, cancelSplit, earnedAt, koiosToUtxo, NETWORK_ID, withdrawNet, type KoiosUtxo } from "./drip";
 
 const PAYER = "addr_test1qqre5vfagave948ag6z7f5myv2ff9ls47zz259u6satca9r9r6wkrwldmm4s6hcy7x3wvz3z04tldrsxxxlyxlcs5nxqwdf7ts";
 const PAYEE = "addr_test1qrh7whepuquq70ple58nt76ags7gceeww8azud63wglhxcdmc4z5svz743cena5fdpr8epxkcysskskgkg6t4yzg0jcqt3cfja";
@@ -109,5 +109,15 @@ describe("numbers the UI shows", () => {
     // 300 ADA: the 1.5 ADA fee is above the minimum, so no top-up.
     expect(withdrawNet(d, 300_000_000n)).toBe(300_000_000n - 1_500_000n - 450_000n);
     expect(withdrawNet({ ...d, feeBps: 0 }, 5_000_000n)).toBe(4_550_000n);
+  });
+
+  it("cancel preview charges the payer the min-ADA top-ups and the network fee", () => {
+    const d = { ...read(row(NFT))!.datum, feeBps: 50 }; // 100 ADA, 10 withdrawn, deposit 2
+    const q = cancelPreview(d, 1_500_000); // due 40 ADA: fee 0.2 ADA (topped up), payee share above minimum
+    expect(q.topUps).toBe(1_160_000n - 200_000n);
+    expect(q.payerNet).toBe(50_000_000n + 2_000_000n - 960_000n - 450_000n);
+    const early = cancelPreview(d, 1_100_000); // earned 10 = withdrawn: no payout, no top-up
+    expect(early.topUps).toBe(0n);
+    expect(early.payerNet).toBe(90_000_000n + 2_000_000n - 450_000n);
   });
 });

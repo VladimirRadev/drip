@@ -4,8 +4,9 @@ import {
   buildCancel,
   buildWithdraw,
   CANCEL_TTL_MS,
+  cancelPreview,
   FEE_OUTPUT_MIN,
-  cancelSplit,
+  NETWORK_FEE_ESTIMATE,
   chainNow,
   earnedAt,
   withdrawable,
@@ -343,7 +344,7 @@ function OutgoingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
 function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose: () => void; onConfirm: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const now = useNow(TICK_MS);
-  const q = cancelSplit(stream.datum, now + CANCEL_TTL_MS);
+  const q = cancelPreview(stream.datum, now + CANCEL_TTL_MS);
   const deposit = stream.datum.deposit;
 
   useEffect(() => {
@@ -372,16 +373,29 @@ function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose:
             <th scope="row">Protocol fee ({formatBps(stream.datum.feeBps)})</th>
             <td className="ticker">{formatAda(q.fee)} ₳</td>
           </tr>
+          {q.topUps > 0n && (
+            <tr>
+              <th scope="row">
+                Ledger minimum top-up
+                <span className="muted small"> paid by you: every payout output must hold ≈{formatAda(FEE_OUTPUT_MIN, 2)} ₳</span>
+              </th>
+              <td className="ticker">−{formatAda(q.topUps)} ₳</td>
+            </tr>
+          )}
+          <tr>
+            <th scope="row">Network fee (estimate)</th>
+            <td className="ticker">−{formatAda(NETWORK_FEE_ESTIMATE)} ₳</td>
+          </tr>
           <tr className="split-total">
             <th scope="row">
-              You get back
-              <span className="muted small"> unearned {formatAda(q.payerRefund, 2)} + deposit {formatAda(deposit, 2)}</span>
+              Your wallet gets back
+              <span className="muted small"> unearned {formatAda(q.payerRefund, 2)} + deposit {formatAda(deposit, 2)}, minus the costs above</span>
             </th>
-            <td className="ticker">{formatAda(q.payerRefund + deposit)} ₳</td>
+            <td className="ticker">≈ {formatAda(q.payerNet)} ₳</td>
           </tr>
         </tbody>
       </table>
-      <p className="muted small">Amounts move with the clock until you sign; network fee not included.</p>
+      <p className="muted small">Amounts move with the clock until you sign. Your wallet shows the exact figures before you confirm.</p>
       <form method="dialog" className="row end">
         <button className="btn btn-ghost" autoFocus>
           Keep streaming

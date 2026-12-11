@@ -7,9 +7,12 @@ with an exact preview of the split, and read the protocol Settings. Vite + React
 
 ## How it talks to the chain
 
-- **Reads** go to [Koios](https://preprod.koios.rest) Preprod, which needs no API key and allows browser requests. No secret
-  is ever shipped to the browser. Streams are found with one `credential_utxos` call on the stream validator's hash, so
-  streams at any stake address are listed.
+- **Reads** go to [Koios](https://preprod.koios.rest) Preprod, which needs no API key, so no secret is ever shipped to the
+  browser. Koios answers without an `Access-Control-Allow-Origin` header (checked 11 Dec 2026 on preprod, preview and
+  mainnet), so a browser cannot read it cross-origin: the app calls the same-origin path `/koios/*`, which the Vite dev
+  and preview servers (`vite.config.ts`) and Netlify (`public/_redirects`) forward to `https://preprod.koios.rest/api/v1/*`.
+  Streams are found with one `credential_utxos` call on the stream validator's hash, so streams at any stake address
+  are listed.
 - **Only genuine streams are shown.** Anyone can send a UTxO with a fake datum to the script address, but only the
   validator can mint a stream NFT. A UTxO is displayed only when it holds exactly one NFT of the stream policy and a
   well-formed datum (`toStream` in `src/drip.ts`, tested).
@@ -54,15 +57,17 @@ npm run build              # type-check, then the production bundle in dist/
 The app is static (hash routing, no server). Either:
 
 - **From a local build:** `npm run build`, then `npx netlify-cli deploy --dir dist --prod` (or drag `dist/` onto
-  app.netlify.com/drop).
+  app.netlify.com/drop). `dist/_redirects` (copied from `public/`) sets up the `/koios/*` proxy; any other static host
+  needs the same rewrite.
 - **From the Git repository:** base directory `frontend`, build command `npm run off-chain && npm run build`, publish
   directory `frontend/dist`, environment `NODE_VERSION=22`. This needs `blueprint/plutus.json` in the repository, since
   Netlify has no Aiken.
 
 ## Configuration
 
-The deployment the app reads (stream validator hash and the Settings deployment) is the `DEPLOYMENT` constant in
-`src/drip.ts`, filled from the preprod deploy recorded in the root README.
+The app reads the preprod Settings deployment from `../off-chain/settings.preprod.json` at build time (public data: the
+Settings seed UTxO, the admin key hash and the apply delay); the stream validator, its policy id and the Settings
+address are derived from it. Without that file the app builds anyway and says "Not deployed yet".
 
 ## Accessibility
 

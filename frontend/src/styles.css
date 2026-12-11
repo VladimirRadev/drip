@@ -318,6 +318,7 @@ p {
   border-color: var(--muted);
 }
 .btn-wallet {
+  white-space: nowrap;
   background: var(--surface);
   color: var(--text);
   border-color: var(--border);
@@ -448,7 +449,7 @@ main {
 /* ---------------------------------------------------------------- summary */
 .summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   gap: 1px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -895,6 +896,9 @@ input[type="radio"] {
   }
   .card-head {
     flex-wrap: wrap;
+  }
+  .btn-wallet .muted {
+    display: none;
   }
 }
 
