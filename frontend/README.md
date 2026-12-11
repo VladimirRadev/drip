@@ -1,0 +1,72 @@
+# Drip frontend
+
+The web app for Drip: create a payment stream, watch it accrue every 100 ms, withdraw as the payee, cancel as the payer
+with an exact preview of the split, and read the protocol Settings. Vite + React + MeshJS 2.0.1 on Cardano **Preprod**.
+
+![Streams](docs/streams.png)
+
+## How it talks to the chain
+
+- **Reads** go to [Koios](https://preprod.koios.rest) Preprod, which needs no API key and allows browser requests. No secret
+  is ever shipped to the browser. Streams are found with one `credential_utxos` call on the stream validator's hash, so
+  streams at any stake address are listed.
+- **Only genuine streams are shown.** Anyone can send a UTxO with a fake datum to the script address, but only the
+  validator can mint a stream NFT. A UTxO is displayed only when it holds exactly one NFT of the stream policy and a
+  well-formed datum (`toStream` in `src/drip.ts`, tested).
+- **Transactions** are built with Mesh's `TxBuilder` from the off-chain package's parts, then signed and submitted by the
+  user's CIP-30 wallet (Lace, Eternl, ...). Validity bounds start from the chain's latest block time, not the local clock.
+- **Cancel preview** computes the split at the transaction's validity *end*, exactly as the validator does, so the
+  payee's share shown is what the payee gets.
+- `src/drip.ts` is the single seam to the chain and to `drip-off-chain` (`../off-chain`). Every chain read, datum decode
+  and transaction build goes through it.
+
+Why CIP-30 directly instead of `@meshsdk/react`: the latest `@meshsdk/react` (2.0.0-beta.2) pins a different Mesh line
+(`@meshsdk/wallet` 2.0.0-beta.5, `@utxos/sdk`) than `@meshsdk/core` 2.0.1. Measured on this app, it grew the main bundle
+from 1.1 MB to 8.0 MB gzipped and needed a libsodium override to build. Mesh 2's `TxBuilder` takes the CIP-30 api
+object as payer, signer and submitter, so `src/wallet.ts` (about 120 lines) is all the wallet code needed.
+
+## Run it
+
+Node 22 or newer. The off-chain package must be built first: `drip-off-chain` resolves to `../off-chain/dist`, which
+inlines the on-chain blueprint (`../blueprint/plutus.json`, written by `just build` at the repository root).
+
+```bash
+just build                 # repository root: Aiken blueprint, then the off-chain library
+cd frontend
+npm install
+npm run dev                # http://localhost:5173
+```
+
+`npm run off-chain` installs and builds `../off-chain` on its own, for when only the frontend is being worked on.
+
+Open `http://localhost:5173/?demo` to explore every screen with sample streams generated in the browser (labelled as
+demo data; transactions are disabled there).
+
+## Test and build
+
+```bash
+npm test                   # vitest: datum decoding, NFT filter, stream math, formatting, form validation
+npm run build              # type-check, then the production bundle in dist/
+```
+
+## Deploy (Netlify)
+
+The app is static (hash routing, no server). Either:
+
+- **From a local build:** `npm run build`, then `npx netlify-cli deploy --dir dist --prod` (or drag `dist/` onto
+  app.netlify.com/drop).
+- **From the Git repository:** base directory `frontend`, build command `npm run off-chain && npm run build`, publish
+  directory `frontend/dist`, environment `NODE_VERSION=22`. This needs `blueprint/plutus.json` in the repository, since
+  Netlify has no Aiken.
+
+## Configuration
+
+The deployment the app reads (stream validator hash and the Settings deployment) is the `DEPLOYMENT` constant in
+`src/drip.ts`, filled from the preprod deploy recorded in the root README.
+
+## Accessibility
+
+Every control is reachable by keyboard, with a visible focus ring; form errors are tied to their fields
+(`aria-invalid`, `aria-describedby`) and focus moves to the first one; the cancel confirmation is a native modal
+`<dialog>`; transaction progress is announced through a polite live region; text contrast is at least 6.4:1 on every
+surface; animations stop under `prefers-reduced-motion`.
