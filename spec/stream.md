@@ -90,12 +90,20 @@ Settings reference input: Create only. Several streams can be withdrawn or cance
 | 8 | Token dust / foreign tokens on a stream UTxO | exact value equality | `create_with_foreign_token_fails`, `continuing_output_with_foreign_token_fails`, `continuing_output_with_extra_ada_fails`, `token_stream_continuing_output_short_fails`, `create_underfunded_fails` |
 | 9 | Fee bypass / admin raising the fee | tagged fee payout; cap 100 bps; fee terms fixed at Create | `withdraw_fee_missing_fails`, `withdraw_fee_short_by_one_fails`, `withdraw_fee_to_wrong_address_fails`, `withdraw_fee_untagged_fails`, `withdraw_fee_tagged_for_other_stream_fails`, `token_withdraw_fee_paid_in_ada_fails`, `cancel_fee_missing_fails`, `create_fee_above_cap_fails`, `create_fee_below_settings_fails`, `create_fee_address_not_settings_fails`, `create_without_settings_reference_fails` |
 | 10 | Pause traps earned money | pause gates Create only | `create_while_paused_fails`, `withdraw_while_paused_succeeds`, `cancel_while_paused_succeeds` |
-| 11 | Script payer / payee authorization | library `is_authorized` (withdraw-0) | `script_payer_cancel_with_withdraw_zero_succeeds`, `script_payer_cancel_without_withdrawal_fails`, `script_payee_withdraw_with_withdraw_zero_succeeds`, `withdraw_without_payee_signature_fails`, `cancel_without_payer_signature_fails`, `payee_cannot_cancel_fails` |
+| 11 | Script payer / payee authorization | library `is_authorized` (withdraw-0) | `script_payer_cancel_with_withdraw_zero_succeeds`, `script_payer_cancel_without_withdrawal_fails`, `script_payee_withdraw_with_withdraw_zero_succeeds`, `withdraw_without_payee_signature_fails`, `cancel_without_payer_signature_fails`, `payee_cannot_cancel_fails`; smart-wallet payer (`validators/treasury.ak`): `treasury_two_of_three_members_authorize`, `treasury_one_member_fails`, `treasury_one_member_twice_fails`, `treasury_outsiders_fail`, `treasury_without_wallet_settings_fails`, `treasury_publish_accepts_registration_only` |
 
 Every attack test mutates exactly one thing of a transaction that a positive-control test shows valid. A mutation run
 (each validator condition replaced by `True`, one at a time) showed every condition is caught by at least one named test,
 except `minted_name == id` in Create, which is redundant by construction (the stream output is found by
 `stream_id(seed)`, so a differently named mint cannot satisfy Create) and kept as defense in depth.
+
+## Smart-wallet payer: `treasury_auth(wallet_settings_policy, wallet_settings_token_name)`
+
+A withdraw-0 script that approves when the library's `smart_wallet/checks.signed_m_of_n` holds for the smart wallet's
+Settings UTxO (reference input): at least `threshold` distinct `members` sign. Its publish handler accepts only
+registration (`withdraw_zero.accept_registration`). A stream with `payer = Script(treasury_auth hash)` is then cancelled
+by the same M-of-N that guards the wallet. Funding goes through a wallet `Spend` (members sign, the wallet's spender
+scripts run); the Cancel refund can return through a wallet `Deposit` in the same transaction.
 
 ## Design decisions
 

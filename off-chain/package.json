@@ -1,7 +1,7 @@
 {
   "name": "drip-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for drip — importable as a library",
+  "description": "Off-chain Drip stream builders + contracts-library Settings bindings — importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

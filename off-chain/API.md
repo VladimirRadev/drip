@@ -20,8 +20,10 @@ chain tip time (`chainTime(provider)`) as "now" for transactions, not the local 
 
 ## Deployment (preprod)
 
-`off-chain/settings.preprod.json` holds the Settings deployment (`SettingsDeployment`) once it is launched. Everything
-else is derived from it:
+Live on preprod since 11 Dec 2026: Settings policy `e1d5abab286ff1e73d90d5e1878247674aab85ca23f32a1021cd898d`,
+stream policy `ec5771a41d31c7ca44c1a273107476acf5cf07be5955e282f6a0e4c4`, stream address
+`addr_test1wrk9wudyr5cu0jjycx38xyr5w6k0tnc8hev4tc5z76swf3qpkxats` (fee 50 bps). `off-chain/settings.preprod.json`
+holds the Settings deployment (`SettingsDeployment`); everything else is derived from it:
 
 ```ts
 const settingsRef = settingsRefFor(deployment, 0);   // { policyId, tokenName, address } of the Settings NFT
@@ -103,3 +105,21 @@ the deployment's `authKeyHash` key can do it. `feeBps` is capped at 100 on-chain
 
 Constants: `MAX_FEE_BPS = 100`, `LANGUAGE_VERSION = "V3"`. `minStreamDeposit(datum, address, policyId, streamId)` gives the
 default (and minimum) deposit; `createStreamParts` applies it when `terms.deposit` is left out.
+
+## Smart-wallet payer (2-of-3 treasury)
+
+`src/treasury.ts`. A ContractsLibrary smart wallet can be a stream payer through the `treasury_auth` withdraw-0 script,
+which approves when M of the wallet's N members sign (read from the wallet's own Settings UTxO).
+
+```ts
+treasuryAuthScript({ policyId: walletSettingsPolicy, tokenName: SETTINGS_TOKEN_NAME }): PlutusScript
+treasuryCredential(script): Credential          // use as terms.payer
+treasuryAuthorizer(script): ScriptAuthorizer    // pass to cancelParts({ ..., payerAuthorizer })
+```
+
+- Register the script once: the library's `registerWithdrawalScript(script)` part.
+- Create: compose a wallet Spend (members sign) with `createStreamParts`; the value the wallet releases funds the stream.
+- Cancel: `cancelParts({ ..., payerAuthorizer })` + `referenceInput(walletSettingsUtxo)` + `guard.pubKey` for M members
+  + the library's `walletDepositParts` to put the refund back into the wallet. Keep `terms.payerAddress` a plain
+  address (an NFT-less output at the wallet address is unspendable).
+- Full working example: the second test of `src/stream.integration.test.ts`.

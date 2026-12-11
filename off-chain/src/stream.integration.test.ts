@@ -4,12 +4,32 @@ import { config as loadDotenv } from "dotenv";
 import {
   type BuiltTx,
   deserializeAddress,
+  guard,
   MeshWallet,
   type NetworkInput,
+  output,
+  referenceInput,
+  resolveScriptHash,
+  spend,
   toMeshUtxo,
   TxBuilder,
+  type UTxO,
   YaciProvider,
 } from "@meshsdk/core";
+import {
+  launchParts,
+  registerWithdrawalScript,
+  SETTINGS_TOKEN_NAME,
+  settingsScript,
+  settingsScriptAddress,
+  smartWalletScript,
+  smartWalletScriptAddress,
+  walletConfigToData,
+  walletDatumToData,
+  walletDepositParts,
+  walletMintParts,
+  walletSpendRedeemer,
+} from "@contracts-library/meshjs";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
@@ -26,6 +46,7 @@ import {
   withdrawable,
   withdrawParts,
 } from "./stream.js";
+import { treasuryAuthorizer, treasuryAuthScript, treasuryCredential } from "./treasury.js";
 
 // End-to-end against a real local devnet (Yaci DevKit): launch Settings with a
 // 0.5% fee, create two streams, withdraw part of one, pause the protocol (a new
@@ -63,11 +84,14 @@ async function poll<T>(fn: () => Promise<T>, ok: (v: T) => boolean, tries = 90):
   throw new Error("timed out waiting for the devnet");
 }
 
-async function signAndSubmit(built: BuiltTx): Promise<string> {
+async function signAndSubmit(built: BuiltTx, cosigners: MeshWallet[] = []): Promise<string> {
   await built.sign();
+  if (cosigners.length > 0) await built.sign({ signers: cosigners });
   await built.submit();
   return built.txHash;
 }
+
+const lovelaceOf = (u: UTxO) => BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
 
 const keyHash = (address: string) => deserializeAddress(address).pubKeyHash;
 
@@ -94,12 +118,21 @@ const keyHash = (address: string) => deserializeAddress(address).pubKeyHash;
     });
     await wallet.init();
     const address = await wallet.getChangeAddress();
-    // The faucet refuses a top-up while its previous one is unconfirmed: retry.
+    // The faucet answers HTTP 500 while its previous top-up is unconfirmed and
+    // can leave a request hanging: time each attempt out and retry.
     const topup = async (ada: string) => {
       for (let i = 0; ; i++) {
         try {
-          return await provider.addressTopup(address, ada);
+          const res = await fetch(`${adminUrl}/local-cluster/api/addresses/topup`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ address, adaAmount: Number(ada) }),
+            signal: AbortSignal.timeout(30_000),
+          });
+          if (res.ok) return;
+          throw new Error(`faucet HTTP ${res.status}: ${await res.text()}`);
         } catch (err) {
+          console.warn(`topup ${ada} ADA attempt ${i + 1} failed: ${String(err).slice(0, 160)}`);
           if (i >= 10) throw err;
           await wait(3000);
         }
@@ -165,7 +198,7 @@ const keyHash = (address: string) => deserializeAddress(address).pubKeyHash;
     });
     await waitForTx(provider, await signAndSubmit(launch.built));
     settings = new ProtocolSettings({ provider, wallet: payer, network, deployment: launch.deployment });
-  }, 300_000);
+  }, 600_000);
 
   it("creates, withdraws, pauses, finishes and cancels streams", async () => {
     // Stream A: 30 ADA over 20 s. Stream B: 100 ADA over 10 minutes.
@@ -231,5 +264,144 @@ const keyHash = (address: string) => deserializeAddress(address).pubKeyHash;
     await poll(() => streamById(bId), (s) => s === undefined);
     const paid = (await provider.fetchUTxOs(cancel.txHash)).find((u) => u.output.address === payeeAddress);
     expect(BigInt(paid!.output.amount.find((x) => x.unit === "lovelace")!.quantity) >= split.payeeShare).toBe(true);
+  }, 600_000);
+
+  it("a 2-of-3 smart wallet funds a stream and cancels it back into the wallet", async () => {
+    // The first test leaves the protocol paused; creating needs it running.
+    if ((await settings.read()).paused) await setPaused(false);
+    // Members: the payer (who pays fees) and two keys that only sign.
+    const signerOnly = async () => {
+      const w = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: MeshWallet.brew() as string[] } });
+      await w.init();
+      return w;
+    };
+    const m2 = await signerOnly();
+    const m3 = await signerOnly();
+    const members = [keyHash(payerAddress), keyHash(await m2.getChangeAddress()), keyHash(await m3.getChangeAddress())];
+    const admin = { kind: "key" as const, hash: members[0]! };
+
+    // 1. The wallet's Settings UTxO holds its 2-of-3 WalletConfig (library settings).
+    const payerUtxos = async () => (await new TxBuilder({ network, provider }).readPayer(payer)).utxos.map(toMeshUtxo);
+    const settingsSeed = (await payerUtxos()).find((u) => lovelaceOf(u) > 100_000_000n)!;
+    const walletSettings = settingsScript({
+      seedUtxo: settingsSeed.input,
+      proposeAuth: admin,
+      applyAuth: admin,
+      applyDelay: 0,
+      settingsTokenName: SETTINGS_TOKEN_NAME,
+    });
+    const walletSettingsPolicy = resolveScriptHash(walletSettings.code, walletSettings.version);
+    const launch = await build(
+      payer,
+      launchParts({
+        script: walletSettings,
+        seedUtxo: settingsSeed,
+        datum: { current: walletConfigToData({ members, threshold: 2 }), next: null, nextApply: null },
+        applyAuth: admin,
+        minUtxoLovelace: 3_000_000n,
+      }),
+    );
+    await waitForTx(provider, await signAndSubmit(launch), payerAddress);
+    const walletSettingsUtxo = (await provider.fetchAddressUTxOs(settingsScriptAddress(walletSettings, 0)))[0]!;
+
+    // 2. Mint the smart wallet, register the treasury authorizer, deposit 60 ADA.
+    const treasury = treasuryAuthScript({ policyId: walletSettingsPolicy, tokenName: SETTINGS_TOKEN_NAME });
+    const walletSeed = (await payerUtxos()).find((u) => lovelaceOf(u) > 100_000_000n)!;
+    const walletTokenName = "57414c4c4554"; // "WALLET"
+    const walletScript = smartWalletScript({
+      seedUtxo: walletSeed.input,
+      settingsPolicy: walletSettingsPolicy,
+      settingsTokenName: SETTINGS_TOKEN_NAME,
+      walletTokenName,
+      admin,
+    });
+    const walletAddress = smartWalletScriptAddress(walletScript, 0);
+    const walletNft = resolveScriptHash(walletScript.code, walletScript.version) + walletTokenName;
+    const walletUtxo = async () =>
+      (await provider.fetchAddressUTxOs(walletAddress)).find((u) => u.output.amount.some((a) => a.unit === walletNft))!;
+    const emptyDatum = { spenders: [], depositors: [] };
+    const mint = await build(payer, [
+      walletMintParts({ script: walletScript, walletTokenName, seedUtxo: walletSeed, datum: emptyDatum, admin }),
+      registerWithdrawalScript(treasury),
+    ]);
+    await waitForTx(provider, await signAndSubmit(mint), payerAddress);
+    const fund = await build(
+      payer,
+      walletDepositParts({
+        script: walletScript,
+        walletUtxo: await walletUtxo(),
+        datum: emptyDatum,
+        deposit: [{ unit: "lovelace", quantity: "60000000" }],
+      }),
+    );
+    await waitForTx(provider, await signAndSubmit(fund), payerAddress);
+    const funded = await walletUtxo();
+    expect(lovelaceOf(funded) > 60_000_000n).toBe(true);
+
+    // 3. Two members sign a wallet Spend whose released value funds a stream
+    //    (40 ADA over 10 minutes) with the treasury as payer.
+    const start = (await chainTime(provider)) + 2_000;
+    const total = 40_000_000n;
+    const created = createStreamParts({
+      settings: settings.ref,
+      settingsUtxo: (await findSettingsUtxo(provider, settings.ref))!,
+      fee: await settings.read(),
+      seedUtxo: (await payerUtxos()).find((u) => lovelaceOf(u) > 100_000_000n)!,
+      networkId: 0,
+      terms: {
+        payer: treasuryCredential(treasury),
+        payerAddress, // the deposit refund needs an address that can spend NFT-less UTxOs
+        payee: { kind: "key", hash: keyHash(payeeAddress) },
+        payeeAddress,
+        total,
+        start,
+        end: start + 600_000,
+      },
+    });
+    const walletSpend = (signers: string[], from: UTxO, released: bigint) => [
+      signers.map((h) => guard.pubKey({ keyHash: h })),
+      spend.plutus({ utxo: from, script: walletScript, redeemer: { data: walletSpendRedeemer() } }),
+      referenceInput({ utxo: walletSettingsUtxo }),
+      output({
+        address: walletAddress,
+        value: from.output.amount.map((a) =>
+          a.unit === "lovelace" ? { unit: a.unit, quantity: (BigInt(a.quantity) - released).toString() } : a,
+        ),
+        datum: { type: "inline", data: walletDatumToData(emptyDatum) },
+      }),
+    ];
+    const createTx = await build(payer, [walletSpend([members[0]!, members[1]!], funded, total), created.parts]);
+    await waitForTx(provider, await signAndSubmit(createTx, [m2]), payerAddress);
+    expect(lovelaceOf(await walletUtxo())).toBe(lovelaceOf(funded) - total);
+    const stream = (await poll(() => streamById(created.streamId), (s) => s !== undefined))!;
+    expect(stream.datum.payer).toEqual(treasuryCredential(treasury));
+
+    // 4. Cancel needs 2 of 3 members: one signature is refused by the treasury
+    //    script, two pass. The unearned rest and the deposit go back into the wallet.
+    await waitUntil(provider, start + 5_000);
+    const validUntil = Math.floor(((await chainTime(provider)) + 60_000) / 1000) * 1000;
+    const split = cancelSplit(stream.datum, validUntil);
+    const cancelWith = async (signers: string[]) => {
+      const before = await walletUtxo();
+      return build(payer, [
+        cancelParts({ settings: settings.ref, stream, validUntil, payerAuthorizer: treasuryAuthorizer(treasury) }),
+        referenceInput({ utxo: walletSettingsUtxo }),
+        signers.map((h) => guard.pubKey({ keyHash: h })),
+        walletDepositParts({
+          script: walletScript,
+          walletUtxo: before,
+          datum: emptyDatum,
+          deposit: [{ unit: "lovelace", quantity: (split.payerRefund + stream.datum.deposit).toString() }],
+        }),
+      ]);
+    };
+    await expect(cancelWith([members[2]!])).rejects.toThrow();
+    const walletBefore = lovelaceOf(await walletUtxo());
+    const cancel = await cancelWith([members[0]!, members[2]!]);
+    await waitForTx(provider, await signAndSubmit(cancel, [m3]), payerAddress);
+    await poll(() => streamById(created.streamId), (s) => s === undefined);
+    expect(lovelaceOf(await walletUtxo())).toBe(walletBefore + split.payerRefund + stream.datum.deposit);
+    const paid = (await provider.fetchUTxOs(cancel.txHash)).find((u) => u.output.address === payeeAddress);
+    expect(lovelaceOf(paid!) >= split.payeeShare).toBe(true);
   }, 600_000);
 });
