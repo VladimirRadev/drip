@@ -44,7 +44,10 @@ export function validateCreate(
   else {
     try {
       const { pubKeyHash, scriptHash } = deserializeAddress(payee);
-      if (!pubKeyHash && !scriptHash) errors.payee = "This address has no payment credential.";
+      if (scriptHash)
+        errors.payee =
+          "This is a script address. A stream pays a wallet (key) address: Drip refuses script payees, whose share on cancel could get locked.";
+      else if (!pubKeyHash) errors.payee = "This address has no payment credential.";
     } catch {
       errors.payee = "This address is not valid: check for a missing or mistyped character.";
     }

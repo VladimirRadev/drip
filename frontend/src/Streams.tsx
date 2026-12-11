@@ -272,7 +272,7 @@ function IncomingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
               ? "Nothing has accrued yet."
               : net > 0n
                 ? `Your wallet gains ≈ ${formatAda(net, 2)} ₳ after the protocol and network fees.`
-                : `Withdrawing now costs more than it pays: the ${formatBps(d.feeBps)} fee output must hold the ledger minimum (≈${formatAda(FEE_OUTPUT_MIN, 2)} ₳). Wait until more has accrued.`}
+                : `Withdrawing now costs more in fees than it pays (network fee ≈${formatAda(NETWORK_FEE_ESTIMATE, 2)} ₳). Wait until more has accrued.`}
         </span>
       </div>
     </article>
@@ -370,7 +370,10 @@ function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose:
             <td className="ticker">{formatAda(q.payeeShare)} ₳</td>
           </tr>
           <tr>
-            <th scope="row">Protocol fee ({formatBps(stream.datum.feeBps)})</th>
+            <th scope="row">
+              Protocol fee ({formatBps(stream.datum.feeBps)})
+              <span className="muted small"> on everything paid to the payee, including the fee held from earlier withdrawals</span>
+            </th>
             <td className="ticker">{formatAda(q.fee)} ₳</td>
           </tr>
           {q.topUps > 0n && (

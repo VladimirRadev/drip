@@ -14,6 +14,7 @@ import {
   decodeSettings,
   earnedAt,
   feeOf,
+  withdrawFee,
   findSettingsUtxo,
   ProtocolSettings,
   type SettingsDeployment,
@@ -28,7 +29,7 @@ import {
   withdrawParts,
 } from "drip-off-chain";
 
-export { cancelSplit, earnedAt, feeOf, withdrawable };
+export { cancelSplit, earnedAt, feeOf, withdrawable, withdrawFee };
 export type { StreamDatum };
 export type Stream = StreamUtxo;
 
@@ -68,7 +69,7 @@ export const CANCEL_TTL_MS = 5 * 60_000;
 // shortcut: both constants were measured on the 11 Dec preprod withdraw
 // (fee output 1.15508 ADA, network fee 0.44092 ADA); use a min-UTxO helper
 // from drip-off-chain instead if it exports one.
-/** A fee output (address + 32-byte inline datum) must hold this much ADA; the withdrawer tops up a smaller fee. */
+/** A payout output (address + 32-byte inline datum) must hold this much ADA; the builder tops up a smaller one. */
 export const FEE_OUTPUT_MIN = 1_160_000n;
 export const NETWORK_FEE_ESTIMATE = 450_000n;
 
@@ -76,9 +77,9 @@ export const NETWORK_FEE_ESTIMATE = 450_000n;
 const topUp = (payout: bigint) => (payout > 0n && payout < FEE_OUTPUT_MIN ? FEE_OUTPUT_MIN - payout : 0n);
 
 /**
- * A Cancel at `at`, as the payer's wallet sees it: the validator's split, the
- * min-ADA top-ups of the payee and fee outputs (paid by the payer), and the
- * estimated network fee.
+ * A Cancel at `at`, as the payer's wallet sees it: the validator's split (its
+ * `fee` includes the fee held from earlier withdrawals), the min-ADA top-ups
+ * of the payee and fee outputs (paid by the payer), and the network fee.
  */
 export function cancelPreview(d: StreamDatum, at: number) {
   const split = cancelSplit(d, at);
@@ -86,10 +87,14 @@ export function cancelPreview(d: StreamDatum, at: number) {
   return { ...split, topUps, payerNet: split.payerRefund + d.deposit - topUps - NETWORK_FEE_ESTIMATE };
 }
 
-/** What a withdrawal of `amount` adds to the payee's wallet, after the fee, its top-up and the network fee. */
+/**
+ * What a withdrawal of `amount` adds to the payee's wallet. A partial withdraw
+ * leaves its fee in the stream (no fee output); the last one closes the stream
+ * and pays the whole fee output, topped up to the ledger minimum by the payee.
+ */
 export function withdrawNet(d: StreamDatum, amount: bigint): bigint {
-  const fee = feeOf(d.feeBps, amount);
-  return amount - fee - topUp(fee) - NETWORK_FEE_ESTIMATE;
+  const last = d.withdrawn + amount >= d.total;
+  return amount - withdrawFee(d, amount) - (last ? topUp(feeOf(d.feeBps, d.total)) : 0n) - NETWORK_FEE_ESTIMATE;
 }
 
 // ---------------------------------------------------------------- chain reads

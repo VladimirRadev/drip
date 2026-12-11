@@ -20,6 +20,8 @@ describe("validateCreate", () => {
     expect(err("stake_test1upj3a8tph0kaa6cdtuz0rghxpg3864lk3crrr0jr0ug2fnqnnxq89")).toMatch(/stake/);
     expect(err("hello")).toMatch(/addr_test1/);
     expect(err(PAYEE.slice(0, -1) + "q")).toMatch(/not valid/);
+    // The 12 Dec validator refuses script payee addresses (the stream address itself is one).
+    expect(err("addr_test1wq2vc4qgd5w9rskemk88fw98te5gwrrr7tc8wajxtuy8facfqkkzh")).toMatch(/script address/);
   });
 
   it("checks the amount against format, minimum and balance", () => {

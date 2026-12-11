@@ -82,12 +82,13 @@ export function useWallet() {
     setConnecting(true);
     setError(null);
     try {
-      if (silent && !(await w.isEnabled())) return;
+      // Silent reconnect calls enable() directly: Lace answers isEnabled() false even for a trusted site.
       const info = await describe(key, w, await w.enable());
       setWallet(info);
       localStorage.setItem(STORAGE_KEY, key);
     } catch (e) {
-      if (!silent) setError(walletErrorText(e));
+      if (silent) localStorage.removeItem(STORAGE_KEY); // refused or revoked: do not prompt on every load
+      else setError(walletErrorText(e));
     } finally {
       setConnecting(false);
     }

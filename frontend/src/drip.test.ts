@@ -89,8 +89,9 @@ describe("numbers the UI shows", () => {
   it("cancel preview splits exactly what is left: payee + fee + payer refund", () => {
     const d = read(row(NFT))!.datum; // 100 ADA over 1e6 ms, 10 withdrawn, 25 bps
     const q = cancelSplit(d, 1_500_000);
-    expect(q).toEqual({ due: 40_000_000n, fee: 100_000n, payeeShare: 39_900_000n, payerRefund: 50_000_000n });
-    expect(q.payeeShare + q.fee + q.payerRefund).toBe(d.total - d.withdrawn);
+    // The fee is now the whole fee on 50 ADA paid out in total; 0.025 of it was held since the first 10 ADA.
+    expect(q).toEqual({ due: 40_000_000n, fee: 125_000n, payeeShare: 39_900_000n, payerRefund: 50_000_000n });
+    expect(q.payeeShare + q.fee + q.payerRefund).toBe(d.total - d.withdrawn + 25_000n);
   });
 
   it("the ticker never runs backwards and never passes the total", () => {
@@ -102,24 +103,24 @@ describe("numbers the UI shows", () => {
     }
   });
 
-  it("withdraw estimate counts the fee output's min-ADA top-up and the network fee", () => {
-    const d = { ...read(row(NFT))!.datum, feeBps: 50 };
-    // The 11 Dec preprod withdraw of 0.650629 ADA: fee 3,253 lovelace raised to a ~1.16 ADA output.
-    expect(withdrawNet(d, 650_629n)).toBe(650_629n - 3_253n - (1_160_000n - 3_253n) - 450_000n);
-    expect(withdrawNet(d, 650_629n) < 0n).toBe(true);
-    // 300 ADA: the 1.5 ADA fee is above the minimum, so no top-up.
-    expect(withdrawNet(d, 300_000_000n)).toBe(300_000_000n - 1_500_000n - 450_000n);
+  it("withdraw estimate: partial withdraws pay no top-up, the last one pays the fee output's", () => {
+    const d = { ...read(row(NFT))!.datum, feeBps: 50 }; // 100 ADA, 10 withdrawn
+    // Since the 12 Dec redeploy the fee stays in the stream: 0.650629 ADA nets more than the network fee.
+    expect(withdrawNet(d, 650_629n)).toBe(650_629n - 3_253n - 450_000n);
+    expect(withdrawNet(d, 50_000_000n)).toBe(50_000_000n - 250_000n - 450_000n);
+    // Last 90 ADA: fee 0.45 on them, and the 0.5 ADA fee output is topped up to ~1.16 ADA by the payee.
+    expect(withdrawNet(d, 90_000_000n)).toBe(90_000_000n - 450_000n - (1_160_000n - 500_000n) - 450_000n);
     expect(withdrawNet({ ...d, feeBps: 0 }, 5_000_000n)).toBe(4_550_000n);
   });
 
   it("cancel preview charges the payer the min-ADA top-ups and the network fee", () => {
     const d = { ...read(row(NFT))!.datum, feeBps: 50 }; // 100 ADA, 10 withdrawn, deposit 2
-    const q = cancelPreview(d, 1_500_000); // due 40 ADA: fee 0.2 ADA (topped up), payee share above minimum
-    expect(q.topUps).toBe(1_160_000n - 200_000n);
-    expect(q.payerNet).toBe(50_000_000n + 2_000_000n - 960_000n - 450_000n);
-    const early = cancelPreview(d, 1_100_000); // earned 10 = withdrawn: no payout, no top-up
-    expect(early.topUps).toBe(0n);
-    expect(early.payerNet).toBe(90_000_000n + 2_000_000n - 450_000n);
+    const q = cancelPreview(d, 1_500_000); // due 40 ADA: whole fee 0.25 ADA (topped up), payee share above minimum
+    expect(q.topUps).toBe(1_160_000n - 250_000n);
+    expect(q.payerNet).toBe(50_000_000n + 2_000_000n - 910_000n - 450_000n);
+    const early = cancelPreview(d, 1_100_000); // nothing due, but the 0.05 ADA held fee is still paid out
+    expect(early.topUps).toBe(1_160_000n - 50_000n);
+    expect(early.payerNet).toBe(90_000_000n + 2_000_000n - 1_110_000n - 450_000n);
   });
 });
 
