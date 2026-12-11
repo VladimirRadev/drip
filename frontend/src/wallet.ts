@@ -118,6 +118,9 @@ export function useWallet() {
 export function walletErrorText(e: unknown): string {
   if (e && typeof e === "object") {
     const { code, info, message } = e as { code?: number; info?: string; message?: string };
+    if (/was shutdown|can no longer be used/i.test(info ?? message ?? "")) {
+      return "The wallet extension restarted in the background and lost this page. Reload the page, then connect again.";
+    }
     if (code === -3 || /refus|declin|reject/i.test(info ?? message ?? "")) {
       return "The wallet refused the request. Approve it in the wallet window to continue.";
     }

@@ -20,6 +20,9 @@ const MESSAGES: Record<string, string> = {
 export function txErrorText(e: unknown): string {
   if (e && typeof e === "object") {
     const err = e as { code?: unknown; message?: string; info?: string; cause?: unknown };
+    if (/was shutdown|can no longer be used/i.test(err.message ?? err.info ?? "")) {
+      return "The wallet extension restarted in the background and lost this page. Reload the page, then try again.";
+    }
     if (err.code === "EVALUATION_FAILED") {
       return `The Drip validator rejected this transaction (script evaluation failed). ${firstLine(err.message)}`;
     }

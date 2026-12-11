@@ -4,11 +4,12 @@ import {
   buildCancel,
   buildWithdraw,
   CANCEL_TTL_MS,
+  FEE_OUTPUT_MIN,
   cancelSplit,
   chainNow,
   earnedAt,
-  feeOf,
   withdrawable,
+  withdrawNet,
   type Stream,
 } from "./drip";
 import { addressUrl, formatAda, formatBps, formatDateTime, formatDuration, formatRate, shortAddress, shortHash } from "./format";
@@ -207,6 +208,7 @@ function IncomingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
   const [busy, setBusy] = useState(false);
   const d = stream.datum;
   const available = withdrawable(d, now);
+  const net = withdrawNet(d, available);
   const phase = phaseOf(stream, now);
 
   const withdraw = async () => {
@@ -265,9 +267,11 @@ function IncomingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
         <span className="muted small">
           {!canAct
             ? "Connect the payee wallet to withdraw."
-            : available > 0n
-              ? `You receive ≈ ${formatAda(available - feeOf(d.feeBps, available), 2)} ₳ after the fee.`
-              : "Nothing has accrued yet."}
+            : available <= 0n
+              ? "Nothing has accrued yet."
+              : net > 0n
+                ? `Your wallet gains ≈ ${formatAda(net, 2)} ₳ after the protocol and network fees.`
+                : `Withdrawing now costs more than it pays: the ${formatBps(d.feeBps)} fee output must hold the ledger minimum (≈${formatAda(FEE_OUTPUT_MIN, 2)} ₳). Wait until more has accrued.`}
         </span>
       </div>
     </article>

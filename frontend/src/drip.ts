@@ -64,6 +64,20 @@ export const STREAM_POLICY = SETTINGS_REF ? streamPolicyId(SETTINGS_REF) : null;
  */
 export const CANCEL_TTL_MS = 5 * 60_000;
 
+// shortcut: both constants were measured on the 11 Dec preprod withdraw
+// (fee output 1.15508 ADA, network fee 0.44092 ADA); use a min-UTxO helper
+// from drip-off-chain instead if it exports one.
+/** A fee output (address + 32-byte inline datum) must hold this much ADA; the withdrawer tops up a smaller fee. */
+export const FEE_OUTPUT_MIN = 1_160_000n;
+export const NETWORK_FEE_ESTIMATE = 450_000n;
+
+/** What a withdrawal of `amount` adds to the payee's wallet, after the fee, its top-up and the network fee. */
+export function withdrawNet(d: StreamDatum, amount: bigint): bigint {
+  const fee = feeOf(d.feeBps, amount);
+  const topUp = fee > 0n && fee < FEE_OUTPUT_MIN ? FEE_OUTPUT_MIN - fee : 0n;
+  return amount - fee - topUp - NETWORK_FEE_ESTIMATE;
+}
+
 // ---------------------------------------------------------------- chain reads
 
 /** A UTxO as Koios `credential_utxos` (extended) returns it. */

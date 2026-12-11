@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type Data, mConStr0, mConStr1, serializeData } from "@meshsdk/core";
 import { addressToData } from "@contracts-library/meshjs";
 import { toStreamUtxo } from "drip-off-chain";
-import { cancelSplit, earnedAt, koiosToUtxo, NETWORK_ID, type KoiosUtxo } from "./drip";
+import { cancelSplit, earnedAt, koiosToUtxo, NETWORK_ID, withdrawNet, type KoiosUtxo } from "./drip";
 
 const PAYER = "addr_test1qqre5vfagave948ag6z7f5myv2ff9ls47zz259u6satca9r9r6wkrwldmm4s6hcy7x3wvz3z04tldrsxxxlyxlcs5nxqwdf7ts";
 const PAYEE = "addr_test1qrh7whepuquq70ple58nt76ags7gceeww8azud63wglhxcdmc4z5svz743cena5fdpr8epxkcysskskgkg6t4yzg0jcqt3cfja";
@@ -99,5 +99,15 @@ describe("numbers the UI shows", () => {
       expect(e >= last && e <= 1_000_003n).toBe(true);
       last = e;
     }
+  });
+
+  it("withdraw estimate counts the fee output's min-ADA top-up and the network fee", () => {
+    const d = { ...read(row(NFT))!.datum, feeBps: 50 };
+    // The 11 Dec preprod withdraw of 0.650629 ADA: fee 3,253 lovelace raised to a ~1.16 ADA output.
+    expect(withdrawNet(d, 650_629n)).toBe(650_629n - 3_253n - (1_160_000n - 3_253n) - 450_000n);
+    expect(withdrawNet(d, 650_629n) < 0n).toBe(true);
+    // 300 ADA: the 1.5 ADA fee is above the minimum, so no top-up.
+    expect(withdrawNet(d, 300_000_000n)).toBe(300_000_000n - 1_500_000n - 450_000n);
+    expect(withdrawNet({ ...d, feeBps: 0 }, 5_000_000n)).toBe(4_550_000n);
   });
 });
