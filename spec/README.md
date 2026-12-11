@@ -21,5 +21,7 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
-- [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+- [`stream.md`](stream.md): the Drip stream protocol (validator, transactions,
+  security model with the test list).
+- [`test-vectors.json`](test-vectors.json): expected values for the stream math,
+  checked by both the Aiken and the vitest suites.

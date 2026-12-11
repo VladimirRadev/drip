@@ -7,10 +7,13 @@ Every action returns Mesh 2 `TxBuilder` parts, in the style of `@contracts-libra
 library parts in one transaction. Build, sign and submit with the connected wallet:
 
 ```ts
-const builder = new TxBuilder({ network: "preprod", provider });   // provider: e.g. new KoiosProvider("https://preprod.koios.rest/api/v1")
+const builder = new TxBuilder({ network: "preprod", provider });   // provider: e.g. new KoiosProvider("preprod")
 const built = await builder.build(parts, { payer: wallet });        // wallet: a Mesh TxWallet (CIP-30 browser wallet)
 await built.sign(); await built.submit();                           // built.txHash
 ```
+
+**Koios:** construct it as `new KoiosProvider("preprod")`. The URL form (`new KoiosProvider("https://preprod.koios.rest/api/v1")`)
+sends `Authorization: Bearer undefined` in Mesh 2.0.1; Koios rejects it and `fetchAddressUTxOs` silently returns `[]`.
 
 Amounts are `bigint` (lovelace for ADA, base units for tokens). Times are POSIX **milliseconds** (`number`). Use the
 chain tip time (`chainTime(provider)`) as "now" for transactions, not the local clock.
@@ -36,7 +39,7 @@ type StreamDatum = {
   assetPolicy: string; assetName: string;       // "" "" = ADA; assetName is hex
   total: bigint; start: number; end: number;    // total streamed linearly over [start, end] (ms)
   withdrawn: bigint;                            // already paid out (fee included)
-  deposit: bigint;                              // lovelace owned by the payer (min-ADA), default 2 ADA
+  deposit: bigint;                              // lovelace owned by the payer (min-ADA), default minStreamDeposit (~2.8 ADA)
   feeBps: number; feeAddress: string;           // copied from Settings at creation, fixed for the stream's life
 };
 type StreamUtxo = { utxo: UTxO; datum: StreamDatum; streamId: string };   // streamId = NFT name (hex, 32 bytes)
@@ -98,4 +101,5 @@ cancelParts(p: {
 Admin (Settings): `settings.propose({ paused, feeBps, feeAddress })` then, after `applyAfter`, `settings.apply()`. Only
 the deployment's `authKeyHash` key can do it. `feeBps` is capped at 100 on-chain.
 
-Constants: `MAX_FEE_BPS = 100`, `DEFAULT_DEPOSIT = 2_000_000n`, `LANGUAGE_VERSION = "V3"`.
+Constants: `MAX_FEE_BPS = 100`, `LANGUAGE_VERSION = "V3"`. `minStreamDeposit(datum, address, policyId, streamId)` gives the
+default (and minimum) deposit; `createStreamParts` applies it when `terms.deposit` is left out.

@@ -1,4 +1,4 @@
-import { type BuiltTx, deserializeAddress, toMeshUtxo, TxBuilder } from "@meshsdk/core";
+import { type BuiltTx, deserializeAddress, output, toMeshUtxo, TxBuilder } from "@meshsdk/core";
 import type { Credential } from "@contracts-library/meshjs";
 
 import {
@@ -42,6 +42,7 @@ import {
 //   npx tsx src/cli.ts streams
 //   npx tsx src/cli.ts withdraw <streamId> [amount]
 //   npx tsx src/cli.ts cancel <streamId>
+//   npx tsx src/cli.ts send <address> <lovelace>
 
 function requireEnv(): DripEnv {
   if (!hasBundledBlueprint()) {
@@ -230,6 +231,17 @@ async function cancel(id: string): Promise<void> {
   console.log(`  payee ${split.payeeShare}, fee ${split.fee}, payer refund ${split.payerRefund}`);
 }
 
+async function send(address: string, lovelace: bigint): Promise<void> {
+  const env = requireEnv();
+  const { wallet, provider } = await createWalletFromEnv(env);
+  const network = await resolveNetwork(env, provider);
+  const built = await new TxBuilder({ network, provider }).build(
+    [output({ address, value: { lovelace } })],
+    { payer: wallet },
+  );
+  await waitForTx(provider, await submit(built, `Sent ${ada(lovelace)} ADA`), address);
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
@@ -255,6 +267,9 @@ async function main(): Promise<void> {
         throw new Error("usage: create <payeeAddress> <amount> <durationSec> [startInSec] [unit]");
       }
       return create(args[0]!, BigInt(args[1]!), Number(args[2]), Number(args[3] ?? "0"), args[4] ?? "lovelace");
+    case "send":
+      if (args.length < 2) throw new Error("usage: send <address> <lovelace>");
+      return send(args[0]!, BigInt(args[1]!));
     case "withdraw":
       if (args.length < 1) throw new Error("usage: withdraw <streamId> [amount]");
       return withdraw(args[0]!, args[1]);

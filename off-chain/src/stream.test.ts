@@ -133,25 +133,30 @@ describe("stream math", () => {
       fee: { feeBps: 50, feeAddress: PAYER },
       seedUtxo: seed,
       networkId: 0,
-      terms: { ...datum, payee: datum.payee },
+      terms: { ...datum, deposit: undefined },
     });
     expect(streamId).toBe(streamIdOf(seed.input));
     expect(d.withdrawn).toBe(0n);
+    expect(d.deposit > 2_000_000n).toBe(true); // min-ADA of a stream UTxO with three addresses
     const json = JSON.stringify(parts, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
     expect(json).toContain(`"policyId":"${policyId}","assets":{"${streamId}":"1"}`);
   });
 
-  it("create refuses a fee above the cap and an empty schedule", () => {
+  it("create refuses a fee above the cap, an empty schedule and a deposit below min-ADA", () => {
     const base = {
       settings,
       settingsUtxo: utxo(PAYER, [], "d87980"),
       seedUtxo: utxo(PAYER, []),
       networkId: 0,
     };
-    expect(() => createStreamParts({ ...base, fee: { feeBps: 101, feeAddress: PAYER }, terms: datum })).toThrow(/fee/);
+    const terms = { ...datum, deposit: undefined };
+    expect(() => createStreamParts({ ...base, fee: { feeBps: 101, feeAddress: PAYER }, terms })).toThrow(/fee/);
     expect(() =>
-      createStreamParts({ ...base, fee: { feeBps: 0, feeAddress: PAYER }, terms: { ...datum, end: datum.start } }),
+      createStreamParts({ ...base, fee: { feeBps: 0, feeAddress: PAYER }, terms: { ...terms, end: datum.start } }),
     ).toThrow(/start/);
+    expect(() =>
+      createStreamParts({ ...base, fee: { feeBps: 0, feeAddress: PAYER }, terms: { ...terms, deposit: 2_000_000n } }),
+    ).toThrow(/deposit/);
   });
 
   it("withdraw refuses more than is withdrawable", () => {

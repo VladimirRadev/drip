@@ -1,0 +1,119 @@
+# Drip stream protocol
+
+Per-second payment streams. A **payer** locks `total` of one asset (ADA or one native token) for a **payee** over
+`[start, end]` (POSIX ms). The payee withdraws what has accrued at any time. The payer can cancel: in one transaction the
+payee is paid everything earned so far and the payer takes the rest. A protocol fee (basis points) and a pause switch
+live in a contracts-library **Settings** UTxO.
+
+Code: `on-chain/validators/stream.ak` (thin wrapper), `on-chain/lib/drip/stream.ak` (logic),
+`on-chain/lib/drip/types.ak`, `on-chain/lib/protocol_settings.ak`. Off-chain: `off-chain/src/stream.ts`.
+
+## Actors
+
+| Actor | Credential | Powers |
+|---|---|---|
+| Payer | `payer: Credential` (key, or script via withdraw-0) | Create (anyone can create and fund), Cancel |
+| Payee | `payee: Credential` | Withdraw |
+| Admin | the Settings instance's `propose_auth` / `apply_auth` | change `pause_protocol`, `fee_bps`, `fee_address` (propose, then apply after `apply_delay`) |
+
+## Assets
+
+- **Stream NFT**: policy = the `stream` script hash; name = `stream_id = blake2b_256(cbor(seed))` where `seed` is an
+  output reference spent by the Create transaction. One per stream, quantity 1, never leaves the stream script.
+- **Settings NFT**: the library's, identified by the validator parameters `settings_policy`, `settings_token_name`.
+
+## Validator `stream(settings_policy, settings_token_name)` (mint + spend, one hash)
+
+### Datum `StreamDatum`
+
+| Field | Rule (checked on Create; fixed afterwards except `withdrawn`) |
+|---|---|
+| `payer`, `payee` | `Credential` |
+| `payer_address` | gets the deposit back when the last unit is withdrawn |
+| `payee_address` | gets the payee's share on Cancel |
+| `asset_policy`, `asset_name` | `("", "")` = ADA; a token's policy must not be the stream policy |
+| `total` | `> 0` |
+| `start`, `end` | `start < end` |
+| `withdrawn` | `0` on Create; `0 <= withdrawn <= total` |
+| `deposit` | lovelace `>= 0` owned by the payer |
+| `fee_bps`, `fee_address` | equal to Settings at Create; `0 <= fee_bps <= 100` |
+
+**Value invariant** of a live stream UTxO: exactly the NFT, `total - withdrawn` of the asset and `deposit` lovelace
+(ADA stream: `deposit + total - withdrawn` lovelace). Nothing else, no reference script, inline datum.
+
+### Mint redeemer
+
+- `Create { seed }`: Settings `pause_protocol == False`; `seed` spent; own-policy mint is exactly `{stream_id(seed): 1}`;
+  the one output holding it has payment credential `Script(own)` (any stake credential), a well-formed inline datum with
+  fee terms equal to Settings, and the exact value.
+- `Burn`: every own-policy mint entry is `-1`. Each spent stream checks its own NFT is among them.
+
+### Spend redeemer (the spent UTxO must hold exactly one own-policy token: its `stream_id`)
+
+- `Withdraw { amount }`: payee authorized; `now` = finite **lower** bound of the validity range;
+  `0 < amount` and `withdrawn + amount <= earned(now)`; `fee = floor(amount * fee_bps / 10000)` to `fee_address`, tagged.
+  If not fully paid: exactly one output holds the NFT, at the **same full address** as the input, with datum identical
+  except `withdrawn += amount`, and the exact value. If fully paid: the NFT is burned and `deposit` lovelace goes to
+  `payer_address`, tagged.
+- `Cancel`: payer authorized; `now` = finite **upper** bound; `due = max(0, earned(now) - withdrawn)`,
+  `fee = floor(due * fee_bps / 10000)`; `due - fee` to `payee_address` and `fee` to `fee_address`, tagged; NFT burned.
+  The rest and the deposit go wherever the payer's transaction sends them.
+
+`earned(now) = vested_quantity(total, start, end, now)` from `contracts_library/vesting/linear` (floored, never above
+`total`, non-decreasing in `now`). **Tagged** = an output at that exact address whose inline datum is the bytes
+`stream_id`; requirements to the same address are summed before comparing.
+
+Withdraw and Cancel never read Settings: they work while paused and even if the Settings UTxO is closed.
+
+## Transactions
+
+| Action | Inputs | Mint | Outputs | Validity | Signers / withdrawals |
+|---|---|---|---|---|---|
+| Create | seed (payer key UTxO) + payer funds | `+1 stream_id` | stream UTxO | any | none required |
+| Withdraw (partial) | stream UTxO | none | continuing stream UTxO, fee payout | `[now, +inf)` | payee |
+| Withdraw (final) | stream UTxO | `-1 stream_id` | deposit refund, fee payout | `[now, +inf)` | payee |
+| Cancel | stream UTxO | `-1 stream_id` | payee payout, fee payout, payer change | `(-inf, now)` | payer |
+
+Settings reference input: Create only. Several streams can be withdrawn or cancelled in one transaction.
+
+## Security model
+
+| # | Threat | Defense | Tests (`on-chain/lib/drip/stream.test.ak`) |
+|---|---|---|---|
+| 1 | Accrual math over-releases or goes backwards | library `vested_quantity`, fuzzed | `prop_earned_never_exceeds_total`, `prop_earned_never_decreases`, `vectors_earned` |
+| 2 | Payee takes more than earned, or claims the future | lower bound must be finite; `withdrawn + amount <= earned` | `withdraw_above_earned_fails`, `withdraw_above_earned_minus_withdrawn_fails`, `withdraw_before_start_fails`, `withdraw_infinite_lower_bound_fails`, `withdraw_zero_amount_fails`, `withdraw_negative_amount_fails`, `prop_withdraw_rounding_never_over_releases` |
+| 3 | Payer underpays the payee on Cancel | upper bound must be finite; payout `>= due - fee` at the upper bound | `cancel_underpaying_payee_fails`, `cancel_paying_payee_at_earlier_time_fails`, `cancel_infinite_upper_bound_fails`, `cancel_payout_to_other_address_fails`, `prop_cancel_payee_gets_at_least_earned` |
+| 4 | Double satisfaction (one payout counted for two streams) | payouts tagged with `stream_id`; same-address requirements summed | `double_satisfaction_one_payout_for_two_streams_fails`, `double_satisfaction_untagged_payout_fails`, `payee_as_fee_address_needs_both_amounts`, `two_streams_cancelled_with_own_payouts_succeeds` |
+| 5 | Datum tampering on the continuing output | datum must equal the input's with only `withdrawn` updated | `tamper_rate_total_fails`, `tamper_start_fails`, `tamper_end_fails`, `tamper_payee_fails`, `tamper_payee_address_fails`, `tamper_payer_fails`, `tamper_payer_address_fails`, `tamper_asset_fails`, `tamper_deposit_fails`, `tamper_fee_fails`, `tamper_fee_address_fails`, `tamper_withdrawn_under_count_fails`, `continuing_output_datum_hash_fails`, `continuing_output_reference_script_fails` |
+| 6 | Continuing output moved (other stake credential, other script, a key) | full address equality | `continuing_output_other_stake_credential_fails`, `continuing_output_no_stake_credential_fails`, `continuing_output_to_payee_key_fails` |
+| 7 | NFT forging / fake streams | one-shot seed, exact mint, output at own script with a valid datum | `create_without_seed_fails`, `create_minting_two_fails`, `create_minting_extra_name_fails`, `create_with_wrong_name_fails`, `create_to_foreign_address_fails`, `create_to_other_script_fails`, `create_with_*_fails` (datum rules), `burn_redeemer_*_fails`, `spend_without_stream_nft_fails`, `spend_without_datum_fails` |
+| 8 | Token dust / foreign tokens on a stream UTxO | exact value equality | `create_with_foreign_token_fails`, `continuing_output_with_foreign_token_fails`, `continuing_output_with_extra_ada_fails`, `token_stream_continuing_output_short_fails`, `create_underfunded_fails` |
+| 9 | Fee bypass / admin raising the fee | tagged fee payout; cap 100 bps; fee terms fixed at Create | `withdraw_fee_missing_fails`, `withdraw_fee_short_by_one_fails`, `withdraw_fee_to_wrong_address_fails`, `withdraw_fee_untagged_fails`, `withdraw_fee_tagged_for_other_stream_fails`, `token_withdraw_fee_paid_in_ada_fails`, `cancel_fee_missing_fails`, `create_fee_above_cap_fails`, `create_fee_below_settings_fails`, `create_fee_address_not_settings_fails`, `create_without_settings_reference_fails` |
+| 10 | Pause traps earned money | pause gates Create only | `create_while_paused_fails`, `withdraw_while_paused_succeeds`, `cancel_while_paused_succeeds` |
+| 11 | Script payer / payee authorization | library `is_authorized` (withdraw-0) | `script_payer_cancel_with_withdraw_zero_succeeds`, `script_payer_cancel_without_withdrawal_fails`, `script_payee_withdraw_with_withdraw_zero_succeeds`, `withdraw_without_payee_signature_fails`, `cancel_without_payer_signature_fails`, `payee_cannot_cancel_fails` |
+
+Every attack test mutates exactly one thing of a transaction that a positive-control test shows valid. A mutation run
+(each validator condition replaced by `True`, one at a time) showed every condition is caught by at least one named test,
+except `minted_name == id` in Create, which is redundant by construction (the stream output is found by
+`stream_id(seed)`, so a differently named mint cannot satisfy Create) and kept as defense in depth.
+
+## Design decisions
+
+- **Fee terms are copied into the datum at Create** (a refinement of the first design, which read Settings on every
+  withdraw). An admin can never change the fee of a live stream, and closing the Settings UTxO can never freeze one:
+  Withdraw and Cancel need no reference input at all.
+- **Payee clock = lower bound, payer clock = upper bound**: neither side can move time in its own favour. The payer pays
+  for the time its Cancel transaction may take to land.
+- **Found by NFT, never by position**: no output indices in redeemers.
+- **Library composability rules** (contracts-library ARCHITECTURE §1.1): the validator asserts only about its own
+  UTxOs, authorization, the validity range and outputs tagged for this stream; never about transaction size or
+  unrelated UTxOs. So a stream action composes with smart wallet, Settings or other parts in one transaction.
+
+## Known limitations
+
+- An ADA fee payout below min-ADA is raised to min-ADA by the off-chain builder, paid by the payee (about 1 ADA per
+  withdraw when `fee_bps > 0`). A future version can accumulate fees in the stream UTxO.
+- A smart-wallet payer's `payer_address` should be a plain address: an NFT-less output at the wallet address would be
+  locked (the wallet only spends UTxOs that carry its NFT). The Cancel refund can go back into the wallet with a
+  wallet `Deposit` in the same transaction.
+- UTxOs sent to the stream address without a stream NFT cannot be spent.

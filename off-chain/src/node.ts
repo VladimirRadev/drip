@@ -35,19 +35,13 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
 //   • INDEXER_URL absent, DEMETER_API_KEY set → Demeter's Blockfrost-compatible
 //     API.
-//   • neither → Koios (key-free public API; KOIOS_URL overrides the default).
+//   • neither → Koios (key-free public API).
 export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; url: string }
-  | { kind: "koios"; url: string };
-
-const KOIOS_URLS = {
-  preview: "https://preview.koios.rest/api/v1",
-  preprod: "https://preprod.koios.rest/api/v1",
-  mainnet: "https://api.koios.rest/api/v1",
-} as const;
+  | { kind: "koios"; network: Network };
 
 export type DripEnv = {
   network: Network;
@@ -95,7 +89,7 @@ export function loadEnv(
     const known = network in NETWORK_IDS ? network : "preview";
     provider = apiKey
       ? { kind: "blockfrost", url: demeterUrl(known, apiKey) }
-      : { kind: "koios", url: (process.env.KOIOS_URL ?? "").trim() || KOIOS_URLS[known] };
+      : { kind: "koios", network: known };
   }
 
   // A signing wallet is needed in both modes.
@@ -121,7 +115,10 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
-  if (config.kind === "koios") return new KoiosProvider(config.url);
+  // The network-name form: Mesh's URL form always sends "Authorization:
+  // Bearer undefined", which Koios rejects, and fetchAddressUTxOs then
+  // silently returns [] (Mesh 2.0.1).
+  if (config.kind === "koios") return new KoiosProvider(config.network === "mainnet" ? "api" : config.network);
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
   return new BlockfrostProvider(config.url);
 }

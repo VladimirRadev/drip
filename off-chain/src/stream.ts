@@ -50,9 +50,6 @@ export const LANGUAGE_VERSION = "V3" as const;
 /** Hard cap on the fee, as on-chain (`drip/types.max_fee_bps`). */
 export const MAX_FEE_BPS = 100;
 
-/** Default deposit: lovelace owned by the payer that keeps a stream UTxO above min-ADA. */
-export const DEFAULT_DEPOSIT = 2_000_000n;
-
 /** `coinsPerUtxoSize` used to size ada payouts up to min-ADA (Conway value). */
 export const COINS_PER_UTXO_SIZE = 4310;
 
@@ -382,6 +379,27 @@ function payout(address: string, d: StreamDatum, amount: bigint, streamId: strin
   return output({ address, value: { lovelace: amount > floor ? amount : floor }, datum });
 }
 
+/**
+ * The smallest deposit that keeps the stream UTxO above min-ADA until its
+ * last unit is withdrawn: min-ADA of the output with its NFT, its datum (at
+ * the largest `withdrawn`) and, for a token, the token, plus a 0.1 ADA margin.
+ */
+export function minStreamDeposit(
+  d: StreamDatum,
+  address: string,
+  policyId: string,
+  streamId: string,
+): bigint {
+  const last = { ...d, withdrawn: d.total - 1n, deposit: d.total };
+  const value: Record<string, bigint> = { [policyId + streamId]: 1n };
+  if (d.assetPolicy !== "") value[unitOf(d)] = d.total;
+  const floor = minCoin(
+    output({ address, value, datum: { type: "inline", data: streamDatumToData(last) } }),
+    { coinsPerUtxoSize: COINS_PER_UTXO_SIZE },
+  );
+  return floor + 100_000n;
+}
+
 /** The stream terms a payer chooses; fee terms come from Settings. */
 export type StreamTerms = {
   payer: Credential;
@@ -395,7 +413,7 @@ export type StreamTerms = {
   total: bigint;
   start: number;
   end: number;
-  /** Default `DEFAULT_DEPOSIT`. */
+  /** Default (and minimum): `minStreamDeposit`, about 2.8 ADA. */
   deposit?: bigint;
 };
 
@@ -429,20 +447,25 @@ export function createStreamParts(p: CreateStreamParams): {
     assetPolicy: t.assetPolicy ?? "",
     assetName: t.assetName ?? "",
     withdrawn: 0n,
-    deposit: t.deposit ?? DEFAULT_DEPOSIT,
+    deposit: 0n,
     feeBps: p.fee.feeBps,
     feeAddress: p.fee.feeAddress,
   };
+  const script = streamScript(p.settings);
+  const policyId = resolveScriptHash(script.code, script.version);
+  const streamId = streamIdOf(p.seedUtxo.input);
+  const address = streamAddress(p.settings, p.networkId, p.stakeKeyHash);
+  const minDeposit = minStreamDeposit(datum, address, policyId, streamId);
+  datum.deposit = t.deposit ?? minDeposit;
+  if (datum.deposit < minDeposit) {
+    throw new Error(`deposit must be >= ${minDeposit} lovelace (min-ADA of the stream UTxO)`);
+  }
   if (!(datum.total > 0n)) throw new Error("total must be > 0");
   if (!(datum.start < datum.end)) throw new Error("start must be before end");
   if (datum.deposit < 0n) throw new Error("deposit must be >= 0");
   if (datum.feeBps < 0 || datum.feeBps > MAX_FEE_BPS) throw new Error(`fee must be 0..${MAX_FEE_BPS} bps`);
   if (datum.assetPolicy === "" && datum.assetName !== "") throw new Error("ada has no asset name");
 
-  const script = streamScript(p.settings);
-  const policyId = resolveScriptHash(script.code, script.version);
-  const streamId = streamIdOf(p.seedUtxo.input);
-  const address = streamAddress(p.settings, p.networkId, p.stakeKeyHash);
   return {
     parts: [
       spend.pubKey({ utxo: p.seedUtxo, label: "seed" }),
