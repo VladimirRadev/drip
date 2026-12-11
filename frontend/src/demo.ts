@@ -26,7 +26,7 @@ export function demoStreams(now: number): Stream[] {
       end: start + span,
       withdrawn: BigInt(withdrawnAda) * 1_000_000n,
       deposit: 1_900_000n,
-      feeBps: 25,
+      feeBps: 50, // as preprod Settings
       feeAddress: OTHER_ADDR,
     };
     const streamId = `d${i}`.padEnd(64, "0");

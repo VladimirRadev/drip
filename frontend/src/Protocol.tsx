@@ -51,7 +51,7 @@ export function Protocol({ settings, wallet, canAct, runTx }: Props) {
               <span className="label">Protocol fee</span>
               <span className="figure">{formatBps(settings.feeBps)}</span>
               <span className="muted small">
-                Of each payout to the payee, to{" "}
+                Of everything paid to the payee, held in each stream and paid once when it closes, to{" "}
                 <a className="mono" href={addressUrl(settings.feeAddress)} target="_blank" rel="noreferrer">
                   {shortAddress(settings.feeAddress, 10, 4)}
                 </a>

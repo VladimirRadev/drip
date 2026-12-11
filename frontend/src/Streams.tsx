@@ -258,7 +258,7 @@ function IncomingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
         </div>
         <div>
           <dt>Protocol fee</dt>
-          <dd>{formatBps(d.feeBps)} of each payout</dd>
+          <dd>{formatBps(d.feeBps)}, held in the stream and paid once when it closes</dd>
         </div>
       </dl>
       <div className="card-foot">
@@ -372,7 +372,7 @@ function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose:
           <tr>
             <th scope="row">
               Protocol fee ({formatBps(stream.datum.feeBps)})
-              <span className="muted small"> on everything paid to the payee, including the fee held from earlier withdrawals</span>
+              <span className="muted small"> on everything paid to the payee, paid once now as the stream closes (includes the fee held from earlier withdrawals)</span>
             </th>
             <td className="ticker">{formatAda(q.fee)} ₳</td>
           </tr>

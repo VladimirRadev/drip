@@ -4,6 +4,7 @@ import { buildCreate, type SettingsView } from "./drip";
 import { formatAda, formatBps, formatDateTime, formatDuration, formatRate, shortAddress } from "./format";
 import { UNIT_MS, validateCreate, type CreateErrors, type CreateForm, type DurationUnit } from "./validate";
 import type { Connected } from "./wallet";
+import { flushSync } from "react-dom";
 
 const EMPTY: CreateForm = { payee: "", amount: "", startMode: "now", startAt: "", duration: "30", unit: "days" };
 
@@ -22,7 +23,7 @@ export function CreateStream({ wallet, canAct, settings, runTx }: Props) {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setTouched(true);
+    flushSync(() => setTouched(true)); // render aria-invalid before looking for it
     if (!value) {
       // Move focus to the first field that needs fixing.
       formRef.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
@@ -201,8 +202,8 @@ export function CreateStream({ wallet, canAct, settings, runTx }: Props) {
             A small ADA deposit keeps the stream's UTxO above the ledger minimum; it comes back to you when the stream ends.
           </li>
           <li>
-            The protocol fee{settings ? ` (now ${formatBps(settings.feeBps)})` : ""} is fixed when the stream is created and taken
-            from each payout to the payee, never from your refund. The validator caps it at 1%.
+            The protocol fee{settings ? ` (now ${formatBps(settings.feeBps)})` : ""} is fixed when the stream is created. It comes out
+            of what the payee receives, never from your refund, and is paid once when the stream closes. The validator caps it at 1%.
           </li>
           <li>The stream gets a unique NFT, so every wallet and explorer can tell a real stream from a copy.</li>
         </ul>

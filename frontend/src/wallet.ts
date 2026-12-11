@@ -76,7 +76,7 @@ export function useWallet() {
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const connect = useCallback(async (key: string, silent = false) => {
+  const connect = useCallback(async (key: string, silent = false, retry = 0) => {
     const w = injected()[key];
     if (!w) return;
     setConnecting(true);
@@ -87,8 +87,9 @@ export function useWallet() {
       setWallet(info);
       localStorage.setItem(STORAGE_KEY, key);
     } catch (e) {
-      if (silent) localStorage.removeItem(STORAGE_KEY); // refused or revoked: do not prompt on every load
-      else setError(walletErrorText(e));
+      if (!silent) setError(walletErrorText(e));
+      else if (refused(e)) localStorage.removeItem(STORAGE_KEY); // revoked: do not prompt on every load
+      else if (retry < 1) setTimeout(() => connect(key, true, retry + 1), 3000); // extension still waking up
     } finally {
       setConnecting(false);
     }
@@ -116,13 +117,19 @@ export function useWallet() {
 }
 
 /** CIP-30 errors are plain objects ({ code, info }), not Error instances. */
+/** The wallet (or its user) said no, as opposed to a transient failure. */
+export function refused(e: unknown): boolean {
+  const { code, info, message } = (e ?? {}) as { code?: number; info?: string; message?: string };
+  return code === -3 || /refus|declin|reject/i.test(info ?? message ?? "");
+}
+
 export function walletErrorText(e: unknown): string {
   if (e && typeof e === "object") {
-    const { code, info, message } = e as { code?: number; info?: string; message?: string };
+    const { info, message } = e as { info?: string; message?: string };
     if (/was shutdown|can no longer be used/i.test(info ?? message ?? "")) {
       return "The wallet extension restarted in the background and lost this page. Reload the page, then connect again.";
     }
-    if (code === -3 || /refus|declin|reject/i.test(info ?? message ?? "")) {
+    if (refused(e)) {
       return "The wallet refused the request. Approve it in the wallet window to continue.";
     }
     if (info) return info;
