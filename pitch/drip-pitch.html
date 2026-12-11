@@ -212,7 +212,7 @@
   <div class="kicker">Security</div>
   <h1>Reviewed, fixed, and tested against named attacks</h1>
   <div class="grid3">
-    <div class="card"><div class="big">125</div><p>Aiken tests: 121 unit, 4 property-based (fuzzed). Every attack is a named test that changes one thing of a valid transaction.</p></div>
+    <div class="card"><div class="big">126</div><p>Aiken tests: 122 unit, 4 property-based (fuzzed). Every attack is a named test that changes one thing of a valid transaction.</p></div>
     <div class="card"><div class="big">39 <small>of 43</small></div><p>Mutation run: each validator condition disabled in turn; 39 caught by tests, the other 4 cannot fail by construction (listed in the spec).</p></div>
     <div class="card"><div class="big">2</div><p>Devnet end-to-end tests, including a 2-of-3 smart-wallet payer where one signature is refused and two pass.</p></div>
   </div>
@@ -238,9 +238,10 @@
   <div class="kicker">Proof it works</div>
   <h1>Real transactions on preprod</h1>
   <table style="margin-top:22px">
-    <tr><th>Action (12 Dec 2026, deployer → user wallet)</th><th>Result</th><th>Transaction</th></tr>
+    <tr><th>Action (12 Dec 2026, CLI and the web app)</th><th>Result</th><th>Transaction</th></tr>
     <tr><td>Create 1,000 tADA over 14 days (live until 26 Dec)</td><td>stream for judges and the app</td><td class="mono">f7af8636…5392</td></tr>
-    <tr><td>Payee withdraws 3.133333 tADA</td><td>gets 3.117667, <b>no fee output</b></td><td class="mono">20072402…08c6</td></tr>
+    <tr><td>Payee withdraws 1.785 tADA in the web app (Lace)</td><td>one payee output, <b>no fee output</b></td><td class="mono">0df74cd5…b777</td></tr>
+    <tr><td>Payee withdraws 3.133333 tADA (CLI)</td><td>gets 3.117667, <b>no fee output</b></td><td class="mono">20072402…08c6</td></tr>
     <tr><td>Payer cancels a 20 tADA stream</td><td>payee 7.097666, fee paid once</td><td class="mono">07c1e355…9103</td></tr>
     <tr><td>Payee takes the rest of a 5 tADA stream</td><td>NFT burned, deposit refunded</td><td class="mono">2d278412…6815</td></tr>
   </table>
@@ -249,7 +250,7 @@
     <div class="card"><div class="big">1 <small>fee output</small></div><p>per stream, at close; partial withdraws carry no fee output</p></div>
     <div class="card"><div class="big">Web + CLI</div><p>Netlify app with CIP-30 wallets; CLI for scripts and treasuries</p></div>
   </div>
-  <div class="footer"><span>Drip · traction</span><span>All hashes in README § Preprod deployment (preprod.cardanoscan.io)</span></div>
+  <div class="footer"><span>Drip · traction</span><span>All hashes: README § Preprod deployment, frontend/README.md (preprod.cardanoscan.io)</span></div>
 </section>
 
 <!-- 8. Business model -->
@@ -323,7 +324,7 @@
   </div>
   <div class="grid2" style="margin-top:24px">
     <ul>
-      <li>Apply to the Cardano Foundation <b>"$5,000 to ship"</b> track (announced to this hackathon's teams) to fund the mainnet launch.</li>
+      <li>Win the Cardano Foundation <b>"$5,000 to ship"</b> award: "one team, chosen by alwaystrue, to deliver its product on mainnet" [7].</li>
       <li>Catalyst proposal for an audit and the stablecoin version, with the preprod record as proof of delivery.</li>
     </ul>
     <ul>
@@ -331,7 +332,7 @@
       <li>Upstream the design to the IOG ContractsLibrary as candidate #39.</li>
     </ul>
   </div>
-  <div class="footer"><span>Drip · go-to-market</span><span>Sources: slide 12 [3]</span></div>
+  <div class="footer"><span>Drip · go-to-market</span><span>Sources: slide 12 [3] [7]</span></div>
 </section>
 
 <!-- 11. Roadmap + team -->
@@ -371,8 +372,9 @@
     <li>[4] Cardano treasury, epoch 673, 1,444,573,004 ADA: Koios mainnet API https://api.koios.rest/api/v1/totals</li>
     <li>[5] 2025 Cardano budget cycle, ₳264M approved by DReps (reported): https://bitcoinist.com/cardano-closes-264-million-ada-budget-cycle/amp</li>
     <li>[6] USDCx on Cardano (Circle): https://www.circle.com/blog/usdcx-on-cardano-now-available-via-circle-xreserve</li>
-    <li>Preprod transactions and test results: this repository's README (§ Preprod deployment, § Security model) and spec/stream.md.</li>
-    <li>Not sourced, labelled as ours: the revenue scenarios and costs (slide 8) and the "$5,000 to ship" track (announced to the hackathon's teams; no public page found).</li>
+    <li>[7] Cardano DevX Hackathon page, "Beyond the prize pool": Cardano Foundation "$5,000 to ship": https://alwaystrue.io/hackathon</li>
+    <li>Preprod transactions and test results: this repository's README (§ Preprod deployment, § Security model), frontend/README.md (§ End-to-end on Preprod with Lace) and spec/stream.md.</li>
+    <li>Not sourced, labelled as ours: the revenue scenarios and costs (slide 8).</li>
   </ul>
   <div class="footer"><span>Drip · sources</span><span>Pitch source: pitch/drip-pitch.html</span></div>
 </section>
