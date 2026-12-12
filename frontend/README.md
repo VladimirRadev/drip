@@ -5,6 +5,8 @@ with an exact preview of the split, and read the protocol Settings. Vite + React
 
 **Live:** https://drip-streams.netlify.app (demo data without a wallet: https://drip-streams.netlify.app/?demo).
 
+**Demo video (1:52):** https://youtu.be/DyiyqTMdLOY, recorded on this app with Lace on Preprod on 12 Dec 2026.
+
 ![Streams](docs/streams.png)
 
 | Screen | Screenshot |

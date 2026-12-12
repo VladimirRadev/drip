@@ -6,6 +6,9 @@ ContractsLibrary v0.2.0 (Aiken + MeshJS) · deployed on **preprod**
 **Live app:** https://drip-streams.netlify.app (preprod; connect a CIP-30 wallet such as Lace set to Preprod, or open
 https://drip-streams.netlify.app/?demo to look around without one). Frontend docs: [`frontend/README.md`](frontend/README.md).
 
+**Demo video (1:52):** https://youtu.be/DyiyqTMdLOY (the live app on Preprod with Lace: create, withdraw and cancel, the
+withdraw and the cancel shown on Cardanoscan).
+
 **Business pitch:** [`pitch/drip-pitch.pdf`](pitch/drip-pitch.pdf) (12 slides; source [`pitch/drip-pitch.html`](pitch/drip-pitch.html)).
 
 A payer locks ADA (or one native token) for a payee over a time window `[start, end]`. The payee's balance grows every
