@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Data, mConStr0, mConStr1, serializeData } from "@meshsdk/core";
 import { addressToData } from "@contracts-library/meshjs";
 import { toStreamUtxo } from "drip-off-chain";
-import { cancelPreview, cancelSplit, earnedAt, koiosToUtxo, NETWORK_ID, withoutSpent, withdrawNet, type KoiosUtxo } from "./drip";
+import { CANCEL_TTL_MS, cancelPreview, cancelQuote, cancelSplit, earnedAt, koiosToUtxo, NETWORK_ID, withoutSpent, withdrawNet, type KoiosUtxo } from "./drip";
 
 const PAYER = "addr_test1qqre5vfagave948ag6z7f5myv2ff9ls47zz259u6satca9r9r6wkrwldmm4s6hcy7x3wvz3z04tldrsxxxlyxlcs5nxqwdf7ts";
 const PAYEE = "addr_test1qrh7whepuquq70ple58nt76ags7gceeww8azud63wglhxcdmc4z5svz743cena5fdpr8epxkcysskskgkg6t4yzg0jcqt3cfja";
@@ -121,6 +121,26 @@ describe("numbers the UI shows", () => {
     const early = cancelPreview(d, 1_100_000); // nothing due, but the 0.05 ADA held fee is still paid out
     expect(early.topUps).toBe(1_160_000n - 50_000n);
     expect(early.payerNet).toBe(90_000_000n + 2_000_000n - 1_110_000n - 450_000n);
+  });
+});
+
+describe("cancelQuote", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("quotes at the latest block's time + TTL, whatever the local clock says", async () => {
+    const d = read(row(NFT))!.datum; // runs 1,000 s to 2,000 s
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([{ block_time: 1_200 }]))));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_238_000); // the wall clock 38 s ahead of the last block, as on preprod on 12 Dec
+    const q = await cancelQuote(d);
+    expect(q.validUntil).toBe(1_200_000 + CANCEL_TTL_MS);
+    // The transaction (cancelParts) pays cancelSplit at its validUntil: the quote shows exactly those amounts.
+    const tx = cancelSplit(d, q.validUntil);
+    expect([q.payeeShare, q.fee]).toEqual([tx.payeeShare, tx.fee]);
+    expect(q.payeeShare).not.toBe(cancelPreview(d, Date.now() + CANCEL_TTL_MS).payeeShare);
   });
 });
 

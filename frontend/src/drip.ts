@@ -155,6 +155,16 @@ export async function chainNow(): Promise<number> {
   return tip.block_time * 1000;
 }
 
+/**
+ * What a Cancel pays if signed now. The validity end is the latest block's time + CANCEL_TTL_MS (not the local
+ * clock, which runs ahead of the chain); the dialog shows these amounts and the transaction is built with the same
+ * `validUntil`, so the payee and fee outputs equal the preview to the lovelace.
+ */
+export async function cancelQuote(d: StreamDatum) {
+  const validUntil = (await chainNow()) + CANCEL_TTL_MS;
+  return { validUntil, ...cancelPreview(d, validUntil) };
+}
+
 export type SettingsView = SettingsState & {
   /** Payment key hash allowed to propose and apply changes. */
   authKeyHash: string;

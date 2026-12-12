@@ -25,6 +25,7 @@ through this app:
 | Withdraw 1.785 tADA from the 1,000 tADA judges' stream (payee): one output to the payee, no fee output | [`0df74cd5…f5b777`](https://preprod.cardanoscan.io/transaction/0df74cd5fdb95c17318651b65ab9710d190c12fe80053d8af13aca52eaf5b777) |
 | Create a 10 tADA, 1-hour stream (payer) | [`2aef655b…2c9812`](https://preprod.cardanoscan.io/transaction/2aef655b0f132c0c45625ab7336cffff408481694d1b30d3810157c27b2c9812) |
 | Cancel it a few minutes later (payer) | [`4b9f7063…57bcc7`](https://preprod.cardanoscan.io/transaction/4b9f7063fb9ac38a2386fa3d1a1ce244333cd72789965bed3b36178c6a57bcc7) |
+| Cancel after the preview fix: the dialog showed "Payee receives 3.603365" and the payee output is 3,603,365 lovelace; the fee output is the 18,107 fee topped up to the ledger minimum | [`9a97cbb6…70dab6`](https://preprod.cardanoscan.io/transaction/9a97cbb6f20e4172ab33e7d21a7ce86cb6215a6664c7456796569e983b70dab6) |
 
 The first run (11 Dec, retired contracts: [withdraw](https://preprod.cardanoscan.io/transaction/6510e5fe0d7f9456b5c4b80a6dde584914715840a57d52a05323e7ea6ef1142c),
 [create](https://preprod.cardanoscan.io/transaction/6a87c6903757b7537b1e93cc21425e43b92c0aa1616d96f4f583585f59ca5584),
@@ -53,8 +54,11 @@ taught the app two things:
   well-formed datum (`toStream` in `src/drip.ts`, tested).
 - **Transactions** are built with Mesh's `TxBuilder` from the off-chain package's parts, then signed and submitted by the
   user's CIP-30 wallet (Lace, Eternl, ...). Validity bounds start from the chain's latest block time, not the local clock.
-- **Cancel preview** computes the split at the transaction's validity *end*, exactly as the validator does, so the
-  payee's share shown is what the payee gets.
+- **Cancel preview** computes the split at the transaction's validity *end*, exactly as the validator does, and the
+  transaction is built with that same validity end (`cancelQuote` in `src/drip.ts`: the latest block's time + 5 min,
+  re-read every 5 s while the dialog is open). The payee and fee amounts shown are what the transaction pays, to the
+  lovelace. Before 12 Dec the preview used the local clock, which ran 38 s ahead of the latest block, and overstated
+  the payee's share by that much accrual. Only the min-ADA top-up and the network fee remain estimates.
 - `src/drip.ts` is the single seam to the chain and to `drip-off-chain` (`../off-chain`). Every chain read, datum decode
   and transaction build goes through it.
 

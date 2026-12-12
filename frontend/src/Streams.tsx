@@ -4,7 +4,7 @@ import {
   buildCancel,
   buildWithdraw,
   CANCEL_TTL_MS,
-  cancelPreview,
+  cancelQuote,
   FEE_OUTPUT_MIN,
   NETWORK_FEE_ESTIMATE,
   chainNow,
@@ -17,6 +17,7 @@ import { addressUrl, formatAda, formatBps, formatDateTime, formatDuration, forma
 
 /** Live counters re-render every 100 ms (spec: recomputed each 100 ms). */
 const TICK_MS = 100;
+const QUOTE_MS = 5_000;
 
 type Props = {
   streams: Stream[];
@@ -341,9 +342,9 @@ function OutgoingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
         <CancelDialog
           stream={stream}
           onClose={() => setConfirming(false)}
-          onConfirm={() => {
+          onConfirm={(validUntil) => {
             setConfirming(false);
-            runTx("Cancel stream", async (wallet) => buildCancel(wallet, stream, (await chainNow()) + CANCEL_TTL_MS));
+            runTx("Cancel stream", async (wallet) => buildCancel(wallet, stream, validUntil));
           }}
         />
       )}
@@ -351,24 +352,38 @@ function OutgoingCard({ stream, canAct, runTx }: { stream: Stream; canAct: boole
   );
 }
 
-function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose: () => void; onConfirm: () => void }) {
+function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose: () => void; onConfirm: (validUntil: number) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const now = useNow(TICK_MS);
-  const q = cancelPreview(stream.datum, now + CANCEL_TTL_MS);
+  const [q, setQ] = useState<Awaited<ReturnType<typeof cancelQuote>> | null>(null);
   const deposit = stream.datum.deposit;
 
   useEffect(() => {
     ref.current?.showModal();
   }, []);
 
+  // Re-quote at each new block; the transaction is built with the quote on screen.
+  useEffect(() => {
+    let live = true;
+    const read = () => cancelQuote(stream.datum).then((x) => live && setQ(x), () => {}); // a failed read keeps the last quote
+    read();
+    const id = setInterval(read, QUOTE_MS);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [stream.datum]);
+
   return (
     <dialog ref={ref} className="dialog" aria-labelledby="cancel-h" aria-describedby="cancel-d" onClose={onClose}>
       <h2 id="cancel-h">Cancel this stream?</h2>
       <p id="cancel-d" className="muted">
         One transaction pays the payee everything earned and returns the rest to you. The validator counts earnings up
-        to the transaction's validity end ({formatDuration(CANCEL_TTL_MS)} from signing), so the payee is never paid
-        less than earned when it lands.
+        to the transaction's validity end (the latest block's time + {formatDuration(CANCEL_TTL_MS)}), so the payee is
+        never paid less than earned when it lands.
       </p>
+      {!q ? (
+        <p className="muted">Reading the latest block…</p>
+      ) : (
       <table className="split">
         <caption className="sr-only">Split if signed now</caption>
         <tbody>
@@ -408,12 +423,16 @@ function CancelDialog({ stream, onClose, onConfirm }: { stream: Stream; onClose:
           </tr>
         </tbody>
       </table>
-      <p className="muted small">Amounts move with the clock until you sign. Your wallet shows the exact figures before you confirm.</p>
+      )}
+      <p className="muted small">
+        The payee and fee amounts are exact: the transaction is built with this validity end. They move with each new
+        block until you sign; the min-ADA top-up and the network fee are estimates.
+      </p>
       <form method="dialog" className="row end">
         <button className="btn btn-ghost" autoFocus>
           Keep streaming
         </button>
-        <button type="button" className="btn btn-danger" onClick={onConfirm}>
+        <button type="button" className="btn btn-danger" disabled={!q} onClick={() => q && onConfirm(q.validUntil)}>
           Cancel stream and sign
         </button>
       </form>
