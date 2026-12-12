@@ -137,6 +137,9 @@ conditions in turn: 39 are caught by named tests; the other 4 cannot fail by con
 6. Added `create_with_negative_fee_fails`; the final-withdraw deposit refund is raised to min-ADA; the builders refuse a
    script `payee_address`; the smart-wallet refund note below was corrected.
 
+**Re-review of the fixes** (same independent reviewer, 12 Dec, second pass on the diff `0c0e120..132e721`): clean,
+value accounting exact, and 11 of 11 new mutants caught.
+
 ## Preprod deployment
 
 Redeployed on 12 Dec 2026 after the security review (new stream script hash; the Settings NFT is unchanged because its
